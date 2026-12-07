@@ -1,75 +1,293 @@
-![A sunlit coral reef with a green turtle over a white sand channel](media/hero.jpg)
-
 # Coral Reef
 
-A bright, shallow tropical reef you can swim through in the browser, with the surface and the sky just above you.
-Built with three.js on WebGPU. Every model, texture and sound is made by code.
+A swim over a bright, shallow tropical reef on a sunny day, in a browser tab, built in three.js on
+WebGPU. Sunbeams come down through clear turquoise water, light ripples over white sand, schools of
+fish open around you and a sea turtle lets you swim alongside. Swim up and you break through the
+surface into a blue sky over a palm island with water villas, then dive back down. The reef, the
+fish, the turtle, the water, the sky, the island, the sound and the interface are all made in code.
+There are no image files, 3D models or audio recordings behind any of it.
 
-**[Play it](https://starknightt.github.io/coral-reef/)** · [60 second clip](https://github.com/StarKnightt/coral-reef/releases/download/v1.0/coral-reef.mp4)
+![Nine shots from the film: the turtle, a clownfish in its anemone, the snapper school, sea fans, a parrotfish and breaking the surface](media/reel.webp)
 
-![Surfacing: blue sky, a palm island and water villas over a clear lagoon](media/surface.jpg)
+*Nine shots from the 60 second film, which `scripts/record.mjs` draws frame by frame from the running
+build with a scripted camera. Nothing in it is composited and nothing is retouched.*
 
-## Run it
+<p align="center">
+  <a href="https://starknightt.github.io/coral-reef/"><img src="https://img.shields.io/badge/swim_it-live-12a9c1" alt="Swim it live"></a>
+  <a href="https://github.com/StarKnightt/coral-reef/stargazers"><img src="https://img.shields.io/github/stars/StarKnightt/coral-reef?style=flat&color=12a9c1" alt="GitHub stars"></a>
+</p>
 
-```bash
-pnpm i
-pnpm dev      # then open the address it prints
+<p align="center">
+  <a href="https://buymeacoffee.com/prasenx"><img src="https://raw.githubusercontent.com/StarKnightt/StarKnightt/main/assets/support/bmc-button.png" alt="Buy me a coffee" height="44"></a>&nbsp;&nbsp;<a href="https://github.com/sponsors/StarKnightt"><img src="https://raw.githubusercontent.com/StarKnightt/StarKnightt/main/assets/support/github-sponsor.svg" alt="Sponsor on GitHub" height="44"></a>
+</p>
+
+**Swim it: https://starknightt.github.io/coral-reef/**
+
+[Watch the 60 second film](https://github.com/StarKnightt/coral-reef/releases/download/v1.0/coral-reef.mp4),
+which ends with breaking the surface. For your own recording,
+[`?hud=0`](https://starknightt.github.io/coral-reef/?hud=0) hides all interface.
+
+**Read the brief it was built from: [PROMPT.md](PROMPT.md).** Unedited. Follow-ups sent during the
+build, asking for the world-taste process in full and for more reference photos, are not in it.
+
+It needs WebGPU, so use a current Chrome or Edge, ideally with a desktop GPU. It was built and
+measured on an RTX 4060. A loading screen stays up while the reef is built and the shaders compile,
+about 8 seconds on that card from a local copy. Browsers hold sound until your first click, key or
+touch.
+
+## Running it locally
+
+```
+git clone https://github.com/StarKnightt/coral-reef.git
+cd coral-reef
+pnpm install
+pnpm dev        # live development server
+pnpm build      # writes the static site to dist/
 ```
 
-`pnpm build` writes a static site to `dist/`. It needs a browser with WebGPU (current Chrome or Edge; Safari 26+).
+A push to `main` builds the site and publishes it to GitHub Pages
+([workflow](.github/workflows/pages.yml)).
+
+![The first view: a white sand channel between two coral gardens, with the turtle coming to meet you](media/hero.jpg)
 
 ## Controls
 
-| | Keyboard and mouse | Phone |
-|---|---|---|
-| Look | click, then move the mouse | drag the right side |
-| Swim | W A S D (arrows also turn) | drag the left side |
-| Up / down | Space or E / C or Q | the two round buttons |
-| Faster | Shift | push the stick all the way |
-| Sound | M, or the speaker button | the speaker button |
-
-Swim up to break the surface. Dive again whenever you like.
-
-## What's in it
-
-- **Water**: Snell's window and total reflection from below, Fresnel reflection and a clear lagoon from above,
-  depth fog that takes red first, sunbeams, marine snow.
-- **Light**: caustics computed each frame from the same waves you see on the surface.
-- **Reef**: branching, table, brain, boulder, leather, fan and tube corals, sponges and swaying anemones,
-  laid out along a gentle loop so there is something ahead of you wherever you turn.
-- **Fish**: schools simulated on the GPU that open around you; clownfish that peek from their anemone;
-  blue tangs, butterflyfish pairs and parrotfish that crunch coral.
-- **Turtle**: a green turtle that greets you, leads along the reef and slows to let you swim alongside.
-- **Above**: waves, clouds, a palm island with water villas.
-- **Sound**: ocean, bubbles, splashes and soft music, all synthesized with Web Audio.
-
-## Options
-
-| URL | Does |
+| Key or action | What it does |
 |---|---|
-| `?hud=0` | hides all UI, for recording |
-| `?cam=hero` | starts on a named camera (`hero`, `wide`, `garden`, `away`, `motion`, `surface`, `above`) |
-| `?q=low` / `?q=high` | forces a quality level |
-| `?touch` | shows the touch controls on a desktop |
+| **W** **A** **S** **D** | Swim. The up and down arrows also swim forward and back |
+| **←** / **→** | Turn |
+| Click to capture the mouse, or drag | Look around |
+| **Space** or **E** | Up |
+| **C** or **Q** | Down |
+| **Shift** | Faster |
+| **M** or the speaker button | Sound on and off |
 
-## Checks and recording
+On a touch screen the left thumb swims (push all the way to go faster), the right thumb looks, and
+two round buttons go up and down. Touch was tested on an emulated phone, not on a real one.
 
-These drive the world in a real browser on the GPU (they refuse to run on a software renderer).
-Run `pnpm exec playwright install chromium` once first.
+| URL option | Effect |
+|---|---|
+| `hud=0` | No interface |
+| `cam=hero` | Starts on a composed view: `hero`, `wide`, `garden`, `away`, `motion`, `surface` or `above` |
+| `q=low` / `q=high` | Forces a quality level |
+| `touch` | Shows the touch controls on a desktop |
 
-```bash
-node scripts/shoot.mjs               # screenshots from every named camera
-node scripts/play.mjs                # scripted play-through: swim, breach, float, dive
-node scripts/perf.mjs                # real frame rate
-node scripts/record.mjs              # the 60 s clip (needs ffmpeg with NVENC)
+## Breaking the surface
+
+The brief called this the wow moment.
+
+Come up fast and you leap clear of the water. Come up gently and you float with your eyes just above
+the swell. To go back, press down, or look down and swim. On the way out, spray flies up around you,
+water sheets off the lens and the exposure settles to the brighter world. On the way in, you drag a
+cloud of bubbles down with you. The sound changes with it.
+
+![Above water: blue sky, a palm island and water villas over a clear lagoon](media/surface.jpg)
+
+## What is in it
+
+- **About 5,200 lines of JavaScript** across 36 files in `src/`, blank and comment lines aside.
+- **The reef:** about 66,000 corals, sponges and bits of rubble. Staghorn, table, finger,
+  cauliflower, brain, boulder and leather corals, sea fans, tube sponges, crusts, starfish and
+  swaying anemones, on rock mounds laid out around a gentle loop.
+- **Schools:** about 1,100 anthias, chromis, snappers, fusiliers and sergeant majors.
+- **Single fish:** clownfish that guard their anemone and duck into it, blue tangs and powder-blue
+  tangs on their rounds, butterflyfish in pairs and parrotfish that crunch coral.
+- **The turtle:** greets you in the first view, leads along the loop, waits if you fall behind, keeps
+  pace beside you and goes up now and then to breathe.
+- **Above water:** a lagoon, a palm island with water villas on a jetty, a dhoni at anchor, terns, far
+  islets and fair-weather cloud.
+
+![A clownfish over its anemone, with coral rising behind](media/02-clownfish.webp)
+
+## How it works
+
+### Water from both sides
+
+The sea surface is one mesh. From below it shows Snell's window onto the sky, and outside the window
+a wavy mirror that reflects a top-down painting of the floor. From above it reflects the sky over the
+refracted reef, with sun glitter, a turquoise lagoon and navy water off the drop. As light travels
+through the water it loses red first, and distance melts into a water colour that depends on where
+you look, sampled from the reference photos.
+
+### Light
+
+Each frame a fine grid of sun rays is refracted through a moving wave field and splatted where it
+lands. Where rays crowd together the floor is bright, which gives the folding net of shallow water.
+That texture tiles and drives the sunlight on every surface under water. Sunbeams are marched through
+the water at half resolution, following each sun ray up to the surface. The frame gets 4x MSAA, bloom
+on real light only, neutral tone mapping and a light grade, with no grain, vignette or aberration.
+
+### The reef
+
+Generators grow each kind of coral in several variants. Colonies are placed once, the same way every
+time, and drawn instanced. As you move, each gets one of three levels of detail by distance (starfish
+have one) and is dropped if it is out of view.
+
+![The yellow snapper school over the sand channel](media/03-snapper-school.webp)
+
+### Fish on the GPU
+
+The schools flock in compute shaders. They keep their distance, match their neighbours, stay by their
+patch of reef, keep off the floor and the surface, and split around a swimmer before closing up. Fish
+bodies come from a few profile curves, and each species is painted in code.
+
+### Sound without samples
+
+Ocean, bubbles, splashes, swim strokes, parrotfish crunching, terns and a slow piece of music in D are
+all synthesised with Web Audio. The same sound graph plays live and renders the film's soundtrack
+offline.
+
+![Sea fans in several colours on a mound against blue water](media/05-sea-fans.webp)
+
+## Performance
+
+The production build in headless Chromium on an RTX 4060, measured on 7 December 2026 with
+`node scripts/perf.mjs --built --seconds 20` (add `--size 2560x1440` for the second pair of columns).
+Headless runs are not locked to a display's refresh rate, and frame times come out in roughly 5 ms
+steps.
+
+| Moment | 1920×1080 average | 99th percentile | 2560×1440 average | 99th percentile |
+|---|---:|---:|---:|---:|
+| First view, still | 119 fps | 10.1 ms | 88 fps | 20.1 ms |
+| Swimming and turning | 131 fps | 15.0 ms | 98 fps | 20.0 ms |
+| Swimming further on | 126 fps | 15.1 ms | 97 fps | 20.0 ms |
+| Above water | 94 fps | 15.2 ms | 67 fps | 20.1 ms |
+
+At 1080p the 99th percentile is inside the 16.7 ms that 60 fps allows. At 1440p it is about 20 ms, so
+the slowest frames miss it. These are four 20 second windows, not a tour of the whole reef.
+
+There are two quality levels. Touch devices get the lower one: smaller shadows, fewer particles and
+fish, a thinner reef and fewer pixels. High-DPI screens are trimmed toward 2560×1440 worth of pixels
+(1600×900 on the lower level), never below 1x scale.
+
+## What is not good enough yet
+
+Screenshots from seven cameras were checked against real photographs with world-taste's world-check.
+The last run had nothing it marked "must fix". It still flags the two views that are mostly water and
+sky.
+
+Known differences from the photographs:
+
+- Looking up at the surface is flatter. The photos get contrast from dark subjects and from glitter
+  that is denser and sharper.
+- Round corals up close (boulder, brain) read smoother than real colonies.
+- Bare rock very close up looks painted rather than encrusted.
+- The turtle has a smaller head, a smooth neck without folds and flat painted scales.
+- Above water the light is cleaner and the sea calmer.
+
+There is no WebGL2 fallback, so a browser without WebGPU gets a message instead of the reef. It was
+built and tested in Chromium on Windows. Safari and real phones have not been tried. What would come
+next is in [DONE.md](DONE.md).
+
+## The film
+
+`node scripts/record.mjs` renders `media/coral-reef.mp4`, a 60 second film in seven shots, frame by
+frame from the game itself, with no screen recording. The world advances exactly 1/60 s per picture,
+at 1920×1080, encoded with NVENC. The soundtrack is rendered offline from the same moments by the
+game's own sound code, then levelled to about -16 LUFS. The camera is scripted, and the turtle and a
+parrotfish are placed for their shots.
+
+The video is not in the repository. It is attached to the
+[v1.0 release](https://github.com/StarKnightt/coral-reef/releases/tag/v1.0).
+
+## Tools
+
+The capture and test tools drive the game in headless Chromium and refuse to run on a software
+renderer. They were written for Windows. Install their browser once with
+`pnpm exec playwright install chromium`.
+
+| Command | What it does |
+|---|---|
+| `node scripts/shoot.mjs` | Screenshots from the named cameras; fails on any page, console or shader error |
+| `node scripts/check.mjs` | world-check against reference photos in `refs/` (not in the repository; needs the world-taste skill) |
+| `node scripts/play.mjs` | Plays with real key presses: up, breach, float, dive, the reef |
+| `node scripts/perf.mjs` | Frame timing while swimming and above water |
+| `node scripts/strip.mjs` | A strip of frames at fixed steps, for judging motion |
+| `node scripts/record.mjs` | Renders the film. Needs ffmpeg with NVENC on the PATH |
+
+## Layout
+
 ```
+index.html      the page, its styles and the one-time star note
+src/
+  main.js       boot and frame loop
+  core/         renderer, URL options and quality levels, noise
+  world/        reef layout, corals, anemones, sea floor, surface, sky, island, cameras
+  render/       water optics, caustics, lights, post, procedural textures
+  life/         schools, single fish, the turtle
+  play/         swimming and breaking the surface
+  fx/           drifting particles, bubbles, spray
+  audio/        the synthesised sound
+  ui/           the hint, sound button and touch controls
+scripts/        capture, check, timing and film scripts
+docs/           notes from the reference photos
+media/          the pictures on this page
+```
+
+## Zero assets
+
+There is no `TextureLoader`, `GLTFLoader`, `RGBELoader`, `AudioLoader`, `fetch`, `XMLHttpRequest`,
+`new Image` or `createImageBitmap` anywhere in `src/`. The pictures in `media/` are output of the
+reef, not input to it.
 
 ## How it was built
 
-Built by Claude Code from [PROMPT.md](PROMPT.md), with the
-[world-taste](https://github.com/StarKnightt/world-taste) skill for art direction and for checking screenshots
-against real reef photography. See [DONE.md](DONE.md) for what would be improved next.
+Claude Sonnet 5.5 built it in Claude Code from the brief in [PROMPT.md](PROMPT.md), using the
+[world-taste](https://github.com/StarKnightt/world-taste) skill for art direction. The direction was
+"Tropical island noon", taken underwater, with the dials at realism 8, density 9 and life 9.
+Screenshots were set beside 27 real photos of reefs and lagoons, and 13 more were used for the shapes
+and colours of particular animals and coral.
 
 ## Credits
 
-[CREDITS.md](CREDITS.md): software and the 40 Wikimedia Commons reference photos.
+Built with [three.js](https://threejs.org) (MIT), Vite and Playwright. The same list, with what each
+photo was used for, is in [CREDITS.md](CREDITS.md).
+
+The reference photos were used only as local visual targets while building. They are not part of the
+game, and `refs/` is not committed or shipped. All are from Wikimedia Commons (licence texts:
+https://creativecommons.org/licenses/):
+
+| Reference | Author | Licence |
+|---|---|---|
+| [Baa Atoll Maldives](https://commons.wikimedia.org/wiki/File:Baa_Atoll_Maldives.JPG) | Ahmed Abdul Rahman | CC BY-SA 4.0 |
+| [Coral in Raja Ampat](https://commons.wikimedia.org/wiki/File:Coral_in_Raja_Ampat.jpg) | Akbar raf | CC BY-SA 4.0 |
+| [Scuba Diver](https://commons.wikimedia.org/wiki/File:Scuba_Diver.jpg) | Dr. Ondřej Havelka (cestovatel) | CC BY-SA 4.0 |
+| [Green turtle swimming over coral reefs in Kona](https://commons.wikimedia.org/wiki/File:Green_turtle_swimming_over_coral_reefs_in_Kona.jpg) | Brocken Inaglory | CC BY-SA 3.0 |
+| [Pulau Piaynemo, Raja Ampat](https://commons.wikimedia.org/wiki/File:Pulau_Piaynemo,_Raja_Ampat.jpg) | Rizalubun | CC BY-SA 4.0 |
+| [Sea fans coral reef Pagan 2022](https://commons.wikimedia.org/wiki/File:Sea_fans_coral_reef_Pagan_2022.png) | NOAA Fisheries/Andrew Gray | Public domain |
+| [Grupo de anthias cola de lira (Pseudanthias squamipinnis), parque nacional Ras Muhammad, Egipto, 2022-03-27, DD 88](https://commons.wikimedia.org/wiki/File:Grupo_de_anthias_cola_de_lira_(Pseudanthias_squamipinnis),_parque_nacional_Ras_Muhammad,_Egipto,_2022-03-27,_DD_88.jpg) | Diego Delso | CC BY-SA 4.0 |
+| [Tutuila outer bank fish coral 2023](https://commons.wikimedia.org/wiki/File:Tutuila_outer_bank_fish_coral_2023.png) | NOAA Fisheries/Jeff Milisen | Public domain |
+| [Grupo de anthias cola de lira (Pseudanthias squamipinnis) alrededor de un coral (Pocillopora verrucosa), parque nacional Ras Muhammad, Egipt](https://commons.wikimedia.org/wiki/File:Grupo_de_anthias_cola_de_lira_(Pseudanthias_squamipinnis)_alrededor_de_un_coral_(Pocillopora_verrucosa),_parque_nacional_Ras_Muhammad,_Egipto,_2022-03-26,_DD_47.jpg) | Diego Delso | CC BY-SA 4.0 |
+| [Acropora clathrata 188456800](https://commons.wikimedia.org/wiki/File:Acropora_clathrata_188456800.jpg) | Emanuele Santarelli | CC BY-SA 4.0 |
+| [Colpophyllia natans (Boulder Brain Coral) entire colony](https://commons.wikimedia.org/wiki/File:Colpophyllia_natans_(Boulder_Brain_Coral)_entire_colony.jpg) | Nhobgood Nick Hobgood | CC BY-SA 3.0 |
+| [Coral (Acropora hemprichii), Ras Katy, Sharm el-Sheij, Egipto, 2022-03-26, DD 87](https://commons.wikimedia.org/wiki/File:Coral_(Acropora_hemprichii),_Ras_Katy,_Sharm_el-Sheij,_Egipto,_2022-03-26,_DD_87.jpg) | Diego Delso | CC BY-SA 4.0 |
+| [Moofushi bleached corals](https://commons.wikimedia.org/wiki/File:Moofushi_bleached_corals.JPG) | Bruno de Giusti | CC BY-SA 2.5 it |
+| [Sphyraena barracuda and caustic in Kona](https://commons.wikimedia.org/wiki/File:Sphyraena_barracuda_and_caustic_in_Kona.jpg) | Brocken Inaglory | CC BY-SA 3.0 |
+| [Grupo de anthias cola de lira (Pseudanthias squamipinnis), parque nacional Ras Muhammad, Egipto, 2022-03-27, DD 60](https://commons.wikimedia.org/wiki/File:Grupo_de_anthias_cola_de_lira_(Pseudanthias_squamipinnis),_parque_nacional_Ras_Muhammad,_Egipto,_2022-03-27,_DD_60.jpg) | Diego Delso | CC BY-SA 4.0 |
+| [Bluestripe Snapper School (32684424212)](https://commons.wikimedia.org/wiki/File:Bluestripe_Snapper_School_(32684424212).jpg) | Tchami | CC BY-SA 2.0 |
+| [Bluestripe Snapper School (32796723216)](https://commons.wikimedia.org/wiki/File:Bluestripe_Snapper_School_(32796723216).jpg) | Tchami | CC BY-SA 2.0 |
+| [Moofushi Kandu fish](https://commons.wikimedia.org/wiki/File:Moofushi_Kandu_fish.jpg) | Bruno de Giusti | CC BY-SA 2.5 it |
+| [Maldives Surgeonfish, Acanthurus leucosternon](https://commons.wikimedia.org/wiki/File:Maldives_Surgeonfish,_Acanthurus_leucosternon.jpg) | Uxbona | CC BY 3.0 |
+| [The Whaleshark Collection at Daedalus Reef, Red Sea, Egypt looking up to surface (6147783264)](https://commons.wikimedia.org/wiki/File:The_Whaleshark_Collection_at_Daedalus_Reef,_Red_Sea,_Egypt_looking_up_to_surface_(6147783264).jpg) | Derek Keats from Johannesburg, South Africa | CC BY 2.0 |
+| [The Whaleshark Collection at Daedalus Reef, Red Sea, Egypt looking up to surface, closer (6147783846)](https://commons.wikimedia.org/wiki/File:The_Whaleshark_Collection_at_Daedalus_Reef,_Red_Sea,_Egypt_looking_up_to_surface,_closer_(6147783846).jpg) | Derek Keats from Johannesburg, South Africa | CC BY 2.0 |
+| [Sand Dollar Sports snuba group](https://commons.wikimedia.org/wiki/File:Sand_Dollar_Sports_snuba_group.jpg) | Sand Dollar Sports | CC BY 4.0 |
+| [Maldives rudder fish kyphosus cinerascens](https://commons.wikimedia.org/wiki/File:Maldives_rudder_fish_kyphosus_cinerascens.jpg) | Uxbona | CC BY-SA 3.0 |
+| [KURUMBA ISLAND AS SEEN FROM THE DIVING BOAT - panoramio](https://commons.wikimedia.org/wiki/File:KURUMBA_ISLAND_AS_SEEN_FROM_THE_DIVING_BOAT_-_panoramio.jpg) | otterboris | CC BY 3.0 |
+| [KURUMBA ISLAND AS SEEN FROM THE DIVING BOAT - panoramio (3)](https://commons.wikimedia.org/wiki/File:KURUMBA_ISLAND_AS_SEEN_FROM_THE_DIVING_BOAT_-_panoramio_(3).jpg) | otterboris | CC BY 3.0 |
+| [Maldives, your perfect holiday destination - Flickr - nattu](https://commons.wikimedia.org/wiki/File:Maldives,_your_perfect_holiday_destination_-_Flickr_-_nattu.jpg) | Nattu from Male', Maldives | CC BY 2.0 |
+| [Maldives resort beach, water villas and lagoon, Maldives (Radisson resort) (DSC05450)](https://commons.wikimedia.org/wiki/File:Maldives_resort_beach,_water_villas_and_lagoon,_Maldives_(Radisson_resort)_(DSC05450).jpg) | Tetiana Stepanets | CC BY-SA 4.0 |
+| [Heteractis magnifica, Amphiprion nigripes](https://commons.wikimedia.org/wiki/File:Heteractis_magnifica,_Amphiprion_nigripes.jpg) | Neville Wootton | CC BY 2.0 |
+| [Maldive anemonefish](https://commons.wikimedia.org/wiki/File:Maldive_anemonefish.jpg) | Jan Derk | Public domain |
+| [Amphiprion ocellaris (Clown anemonefish) by Nick Hobgood](https://commons.wikimedia.org/wiki/File:Amphiprion_ocellaris_(Clown_anemonefish)_by_Nick_Hobgood.jpg) | Nick Hobgood | CC BY-SA 3.0 |
+| [Pez payaso común (Amphiprion ocellaris) en una anémona magnífica (Heteractis magnifica), Anilao, Filipinas, 2023-08-22, DD 08](https://commons.wikimedia.org/wiki/File:Pez_payaso_com%C3%BAn_(Amphiprion_ocellaris)_en_una_an%C3%A9mona_magn%C3%ADfica_(Heteractis_magnifica),_Anilao,_Filipinas,_2023-08-22,_DD_08.jpg) | Diego Delso | CC BY-SA 4.0 |
+| [Green turtle swimming out for a breath at the GBR](https://commons.wikimedia.org/wiki/File:Green_turtle_swimming_out_for_a_breath_at_the_GBR.jpg) | Ppmh21 | CC BY-SA 4.0 |
+| [Snorkelers with sea turtle (Kahaluu Bay)](https://commons.wikimedia.org/wiki/File:Snorkelers_with_sea_turtle_(Kahaluu_Bay).jpg) | Vlad & Marina Butsky | CC BY 2.0 |
+| [Hawksbill Turtle swimming underwater in Florida Keys (2351522017)](https://commons.wikimedia.org/wiki/File:Hawksbill_Turtle_swimming_underwater_in_Florida_Keys_(2351522017).jpg) | Matt Kieffer from London, United Kingdom | CC BY-SA 2.0 |
+| [Sea turtle herpes, also known as Chelonid Herpesvirus 5 (ChHV5) - 54189288425](https://commons.wikimedia.org/wiki/File:Sea_turtle_herpes,_also_known_as_Chelonid_Herpesvirus_5_(ChHV5)_-_54189288425.jpg) | Symbiosis | CC BY 2.0 |
+| [Paracanthurus-hepatus-paletten-doktorfisch](https://commons.wikimedia.org/wiki/File:Paracanthurus-hepatus-paletten-doktorfisch.jpg) | Holger Krisp | CC BY 3.0 |
+| [Blue tang (Paracanthurus hepatus) 02](https://commons.wikimedia.org/wiki/File:Blue_tang_(Paracanthurus_hepatus)_02.jpg) | Tewy | CC BY 2.5 |
+| [Acropora clathrata 188456776](https://commons.wikimedia.org/wiki/File:Acropora_clathrata_188456776.jpg) | Emanuele Santarelli | CC BY-SA 4.0 |
+| [Anthias cola de lira (Pseudanthias squamipinnis), Mauricio, 2025-09-24, DD 108](https://commons.wikimedia.org/wiki/File:Anthias_cola_de_lira_(Pseudanthias_squamipinnis),_Mauricio,_2025-09-24,_DD_108.jpg) | Diego Delso | CC BY-SA 4.0 |
+| [Anthias cola de lira (Pseudanthias squamipinnis), Mahé, Seychelles, 2025-09-08, DD 216](https://commons.wikimedia.org/wiki/File:Anthias_cola_de_lira_(Pseudanthias_squamipinnis),_Mah%C3%A9,_Seychelles,_2025-09-08,_DD_216.jpg) | Diego Delso | CC BY-SA 4.0 |
+
+Built by [Prasenjit Nayak](https://prasen.dev) ([@prasenx](https://x.com/prasenx)).
