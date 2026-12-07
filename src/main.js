@@ -23,23 +23,24 @@ import { createBreach } from './play/breach.js';
 import { createLiveAudio } from './audio/live.js';
 import { createHud } from './ui/hud.js';
 
+// the loading screen is plain HTML and CSS in index.html, so it is up before this script has even arrived
+const loader = document.getElementById('loader');
 const status = document.getElementById('status');
 
 function fail(error) {
   console.error(error);
   document.body.classList.add('failed');
+  // said even with ?hud=0: a blank page would tell nobody anything
+  document.documentElement.classList.remove('nohud');
   if (status) {
     status.textContent = String(error?.message) === 'webgpu'
       ? 'This reef needs WebGPU. Try a current Chrome, Edge or Safari.'
       : 'The reef could not start. Reload to try again.';
-    status.hidden = false;
   }
 }
 
 async function main() {
-  if (FLAGS.hud && status) {
-    status.textContent = 'Loading the reef…';
-    status.hidden = false;
+  if (FLAGS.hud) {
     // let it paint before the long build (a hidden tab never gets a frame, hence the timeout too)
     await new Promise((r) => { setTimeout(r, 150); requestAnimationFrame(() => requestAnimationFrame(r)); });
   }
@@ -182,8 +183,10 @@ async function main() {
   };
 
   await ready;
-  if (status) status.hidden = true;
   document.body.classList.add('ready');
+  // fade away over the first frame, then leave the page so it costs nothing while you swim
+  loader?.classList.add('done');
+  setTimeout(() => loader?.remove(), 1200);
   if (FLAGS.debug) console.log('[reef] ready', JSON.stringify({ ...window.__reef.stats(), ...reef.stats() }));
 }
 
