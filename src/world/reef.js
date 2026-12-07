@@ -189,6 +189,12 @@ export function createReef({ lodNear = 11, lodMid = 26, density = 1 } = {}) {
   hand('starfish', -1.35, 5.2, { scale: 1.1, colorIndex: 0, sink: -0.02 });
   hand('starfish', 1.25, 1.4, { scale: 0.9, colorIndex: 1, sink: -0.02 });
 
+  // the wall by the drop-off: big gorgonians turned to the current, yellow against the blue
+  hand('fan', -29.7, -30.4, { scale: 2.1, yaw: 2.2, colorIndex: 1, lift: 0.05 });
+  hand('fan', -30.6, -33.0, { scale: 1.55, yaw: 2.5, colorIndex: 0 });
+  hand('fan', -28.9, -28.0, { scale: 1.2, yaw: 1.9, colorIndex: 3 });
+  hand('fan', -31.8, -27.4, { scale: 1.8, yaw: 2.1, colorIndex: 6 });
+
   // ---------- bommies ----------
   for (const b of BOMMIES) {
     const sampler = () => {
@@ -232,7 +238,7 @@ export function createReef({ lodNear = 11, lodMid = 26, density = 1 } = {}) {
         const mesh = new THREE.InstancedMesh(geometry, material, n);
         mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
         mesh.frustumCulled = false;
-        mesh.castShadow = lod < 2 && s.name !== 'rubble' && s.name !== 'crust';
+        mesh.castShadow = lod < 2 && s.name !== 'rubble' && s.name !== 'crust' && s.name !== 'fan';
         mesh.receiveShadow = true;
         mesh.count = 0;
         mesh.visible = false;

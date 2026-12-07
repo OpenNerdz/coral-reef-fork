@@ -4,7 +4,7 @@ import * as THREE from 'three/webgpu';
 import { fbm2, smooth, clamp, mix } from '../core/noise.js';
 
 export const SPAWN = { position: new THREE.Vector3(0.4, -3.15, 9), yaw: 0.02, pitch: -0.045 };
-export const ISLAND = { x: 88, z: -118, r: 40 };
+export const ISLAND = { x: 88, z: -118, r: 50 };
 
 /** The gentle path: a closed loop, also the turtle's route. */
 export const PATH = new THREE.CatmullRomCurve3(

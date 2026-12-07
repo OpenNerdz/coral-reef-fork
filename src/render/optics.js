@@ -25,7 +25,7 @@ export const uniforms = {
   sunDir: uniform(SUN_DIR.clone()),
   sunDirWater: uniform(SUN_DIR_WATER.clone()),
   // linear, intensity included
-  sunLight: uniform(new THREE.Color(1.0, 0.955, 0.88).multiplyScalar(3.5)),
+  sunLight: uniform(new THREE.Color(1.0, 0.94, 0.84).multiplyScalar(4.5)),
   sunDisc: uniform(new THREE.Color(1.0, 0.95, 0.86)),
   // water colours at an endless distance, sampled from the reference photos
   waterLagoon: uniform(lin('#17aec6')),
@@ -33,7 +33,7 @@ export const uniforms = {
   waterUp: uniform(lin('#58d2ee')),
   waterDown: uniform(lin('#0b6d86')),
   absorb: uniform(new THREE.Vector3(0.052, 0.013, 0.009)), // per metre of view path
-  haze: uniform(0.027),                                     // how fast the water colour takes over
+  haze: uniform(0.021),                                     // how fast the water colour takes over
   causticStrength: uniform(1.0),
   causticTile: uniform(4.6),
   openDir: uniform(new THREE.Vector2(-0.85, -0.53).normalize()), // toward the drop-off
@@ -65,7 +65,7 @@ export const causticAt = Fn(([p]) => {
 export const sunColorNode = Fn(() => {
   const p = positionWorld;
   const depth = max(float(WATER_LEVEL).sub(p.y), 0);
-  const filtered = exp(depth.mul(vec3(-0.058, -0.017, -0.012)));
+  const filtered = exp(depth.mul(vec3(-0.032, -0.012, -0.012)));
   const under = uniforms.sunLight.mul(filtered).mul(causticAt(p));
   return select(p.y.lessThan(0.03), under, uniforms.sunLight);
 })();

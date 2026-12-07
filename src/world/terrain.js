@@ -123,8 +123,9 @@ export function createTerrain({ segments = 440 } = {}) {
 
   material.colorNode = Fn(() => {
     const rock = rockiness();
-    const c = mix(sandColor(), rockColor(), rock);
-    return c.mul(ground.y.mul(0.85).add(0.15));
+    const c = mix(sandColor(), rockColor().mul(0.84), rock);
+    // hollows hold shadow; on rock more than on open sand
+    return c.mul(mix(ground.y, ground.y.mul(ground.y), rock).mul(0.88).add(0.12));
   })();
 
   material.normalNode = Fn(() => {

@@ -12,6 +12,10 @@ import { createSurface } from './world/surface.js';
 import { createReef } from './world/reef.js';
 import { createAnemones } from './world/anemone.js';
 import { createSchools } from './life/schools.js';
+import { createTurtle } from './life/turtle.js';
+import { createIndividuals } from './life/individuals.js';
+import { createMarineSnow, createParticlePool } from './fx/particles.js';
+import { createIsland } from './world/island.js';
 import { waveHeight } from './world/waves.js';
 import { CAMERAS } from './world/cameras.js';
 
@@ -60,6 +64,24 @@ async function main() {
   const schools = createSchools({ renderer, scale: quality.school });
   scene.add(schools.group);
   systems.push(schools);
+
+  const turtle = createTurtle();
+  scene.add(turtle.root);
+  systems.push(turtle);
+
+  const fishes = createIndividuals({ anemoneHomes: anemones.homes, colonies: reef.placed });
+  scene.add(fishes.group);
+  systems.push(fishes);
+
+  scene.add(createMarineSnow(quality.snow));
+  const particles = createParticlePool();
+  scene.add(particles.sprite);
+  systems.push(particles);
+  fishes.onBite((at) => particles.crumbs(at, 16));
+
+  const island = createIsland();
+  scene.add(island.group);
+  systems.push(island);
 
   const surface = createSurface();
   scene.add(surface.mesh);

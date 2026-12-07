@@ -106,7 +106,7 @@ export function createAnemones() {
     c.set(s.tip).toArray(aTip.array, i * 3);
     c.set(s.col).toArray(aColumn.array, i * 3);
     aSeed.array[i] = i * 1.7;
-    homes.push({ position: V(s.x, y + 0.17 * s.s, s.z), radius: 0.34 * s.s });
+    homes.push({ position: V(s.x, y + 0.3 * s.s, s.z), radius: 0.34 * s.s });
   });
   mesh.castShadow = true;
   mesh.receiveShadow = true;

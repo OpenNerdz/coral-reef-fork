@@ -14,7 +14,7 @@ import { waveNode, waveHeightNode } from './waves.js';
 import { skyColor } from './sky.js';
 import { seabed, reefness } from './layout.js';
 
-const MAP = { x0: -110, z0: -120, size: 210, res: 384 };
+const MAP = { x0: -150, z0: -180, size: 290, res: 448 };
 
 /** A top-down painting of the floor: colour in RGB, depth in A. The mirror under the surface reads it. */
 export function makeReefMap() {
@@ -161,7 +161,10 @@ export function createSurface() {
     // column colour: what the water itself sends up, deeper and bluer off the reef
     const depthHere = texture(reefMap, mapUV(P.xz)).a.mul(30);
     const lagoon = mix(color('#35d6d2'), color('#13a8c9'), smoothstep(2.5, 7, depthHere));
-    const body = mix(lagoon, color('#06439b'), smoothstep(8, 19, depthHere));
+    const patches = texture(reefMap, mapUV(P.xz)).rgb;
+    const reefShade = smoothstep(0.62, 0.3, dot(patches, vec3(0.33))).mul(smoothstep(9, 6, depthHere));
+    const tinted = mix(lagoon, color('#157f86'), reefShade.mul(0.75));
+    const body = mix(tinted, color('#06439b'), smoothstep(8, 19, depthHere));
     const clear = exp(through.mul(-0.07));
     const refracted = mix(body, seen, clear.mul(float(1).sub(smoothstep(9, 18, depthHere))).mul(float(1).sub(smoothstep(25, 90, dist))));
 

@@ -75,7 +75,7 @@ export function table(seed, lod) {
     const rr = rim[s % segments] * t;
     return V(centre.x + Math.cos(a) * rr, height + 0.07 * t * t + fbm3(Math.cos(a) * rr * 4, seed, Math.sin(a) * rr * 4, 2) * 0.07 + off, centre.z + Math.sin(a) * rr);
   };
-  for (const [off, flip, occ] of [[0.022, false, 0.5], [-0.03, true, 0.32]]) {
+  for (const [off, flip, occ] of [[0.016, false, 0.2], [-0.03, true, 0.3]]) {
     for (let ring = 0; ring < rings; ring++) {
       for (let s = 0; s < segments; s++) {
         const a = at(ring, s, off), b = at(ring, s + 1, off), c = at(ring + 1, s, off), d = at(ring + 1, s + 1, off);
@@ -85,20 +85,23 @@ export function table(seed, lod) {
       }
     }
   }
-  const twigs = [1500, 240, 48][lod];
+  const twigs = [2900, 360, 60][lod];
   const golden = Math.PI * (3 - Math.sqrt(5));
   for (let i = 0; i < twigs; i++) {
     const t = Math.sqrt((i + 0.5) / twigs);
     const a = i * golden;
     const s = Math.floor((((a / (Math.PI * 2)) % 1) + 1) % 1 * segments);
     const rr = rim[s] * t * 1.02;
-    const base = V(centre.x + Math.cos(a) * rr, height + 0.07 * t * t + fbm3(Math.cos(a) * rr * 4, seed, Math.sin(a) * rr * 4, 2) * 0.07, centre.z + Math.sin(a) * rr);
-    const out = V(Math.cos(a), 0, Math.sin(a)).multiplyScalar(t * t * 0.9);
-    const dir = V(out.x + r.range(-0.3, 0.3), 1, out.z + r.range(-0.3, 0.3)).normalize();
-    const len = r.range(0.045, 0.095) * [1, 1.15, 1.4][lod];
-    const edge = t > 0.82 ? 1 : 0.65;
+    const jx = r.range(-0.012, 0.012), jz = r.range(-0.012, 0.012);
+    const base = V(centre.x + Math.cos(a) * rr + jx, height + 0.07 * t * t + fbm3(Math.cos(a) * rr * 4, seed, Math.sin(a) * rr * 4, 2) * 0.07, centre.z + Math.sin(a) * rr + jz);
+    const out = V(Math.cos(a), 0, Math.sin(a)).multiplyScalar(t * t * 1.1);
+    const dir = V(out.x + r.range(-0.55, 0.55), 1, out.z + r.range(-0.55, 0.55)).normalize();
+    // branchlets grow in tufts: height swells and sinks across the plate
+    const tuft = 1 + fbm3(base.x * 11, seed * 3, base.z * 11, 2) * 1.1;
+    const len = r.range(0.03, 0.062) * tuft * [1, 1.2, 1.45][lod];
+    const edge = t > 0.86 ? 1 : 0.5;
     const end = base.clone().addScaledVector(dir, len);
-    m.tube([base, end], (k) => (k ? 0.0055 : 0.0115) * [1, 2.3, 4.6][lod], 3, (u) => [u * edge * 1.25, 0.7 + u * 0.3]);
+    m.tube([base, end], (k) => (k ? 0.0072 : 0.0108) * [1, 2.5, 5][lod], 3, (u) => [u * edge * 1.1, 0.42 + u * 0.58], { cap: true });
   }
   return m.build();
 }
@@ -238,51 +241,107 @@ export function leather(seed, lod) {
   return m.build();
 }
 
-/** Sea fan: a flat, many-forked lattice standing across the current. Lies in the XY plane. */
+/** Sea fan: a gently rippled sheet; the lace itself is painted (see fanLace). Faces +Z, two designs. */
 export function seaFan(seed, lod) {
   const r = rng(seed);
+  const cols = [16, 7, 3][lod], rows = [14, 6, 3][lod];
+  const W = r.range(1.15, 1.4), H = r.range(1.0, 1.2);
+  const design = seed % 2;
+  const flip = r() < 0.5;
+  const bow = r.range(0.06, 0.14);
   const m = new Mesher();
-  const sides = 3;
-  const H = 1.1;
-  const sway = (y) => Math.max(0, y / H);
-  const stem = (from, angle, length, radius, depth) => {
-    const steps = 3;
-    const pts = [from];
-    let a = angle, p = from.clone();
-    for (let i = 0; i < steps; i++) {
-      a += r.range(-0.17, 0.17);
-      a *= 0.94; // curls back toward vertical
-      p = p.clone().add(V(Math.sin(a) * length / steps, Math.cos(a) * length / steps, r.range(-0.012, 0.012)));
-      pts.push(p);
+  const uvs = [];
+  const p = V(0, 0, 0), n = V(0, 0, 1);
+  for (let j = 0; j <= rows; j++) {
+    const v = j / rows;
+    for (let i = 0; i <= cols; i++) {
+      const u = i / cols;
+      const x = (u - 0.5) * W, y = v * H - 0.04;
+      const z = bow * (x * x * 2.2) - bow * 0.4 * v * v + fbm3(x * 3 + seed, y * 3, 0, 2) * 0.1 * v;
+      p.set(x, y, z);
+      n.set(-bow * x * 4.4, bow * 0.8 * v, 1).normalize();
+      m.vertex(p, n, v, 0.62 + 0.38 * Math.min(1, v * 1.8));
+      uvs.push((design + (flip ? 1 - u : u)) / 2, v);
     }
-    m.tube(pts, (i, t) => radius * (1 - t * 0.35), sides, (t) => [sway(from.y + (p.y - from.y) * t), 0.8 + 0.2 * sway(p.y)], { cap: false });
-    // the fine mesh: short rungs either side, which is what reads as lace from a distance
-    const rungs = lod === 0 ? Math.round(length * 52) : lod === 1 ? 4 : 2;
-    for (let i = 0; i < rungs; i++) {
-      const t = (i + 0.5) / rungs * steps;
-      const k = Math.min(steps - 1, Math.floor(t));
-      const q = pts[k].clone().lerp(pts[k + 1], t - k);
-      for (const side of [-1, 1]) {
-        const ra = a + side * r.range(0.75, 1.25);
-        const len = r.range(0.035, 0.085) * [1, 1.6, 2.2][lod];
-        const e = q.clone().add(V(Math.sin(ra) * len, Math.cos(ra) * len, r.range(-0.008, 0.008)));
-        const w = [0.0032, 0.01, 0.022][lod];
-        const n = V(Math.cos(ra), -Math.sin(ra), 0).multiplyScalar(w);
-        const s = [sway(q.y), 0.9];
-        m.triangle(q.clone().add(n), q.clone().sub(n), e, s, s, [sway(e.y), 1]);
+  }
+  const w = cols + 1;
+  for (let j = 0; j < rows; j++) {
+    for (let i = 0; i < cols; i++) {
+      const q = j * w + i;
+      m.index.push(q, q + 1, q + w, q + 1, q + w + 1, q + w);
+    }
+  }
+  const g = m.build();
+  g.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+  return g;
+}
+
+/** The net of a gorgonian painted once: forking ribs, crowded side twigs. Alpha is the lace. */
+export function fanLace() {
+  const size = 1024;
+  const c = document.createElement('canvas');
+  c.width = size * 2;
+  c.height = size;
+  const g = c.getContext('2d');
+  g.lineCap = 'round';
+  for (let design = 0; design < 2; design++) {
+    const r = rng(311 + design * 97);
+    const ox = design * size + size / 2, oy = size - 14;
+    const reach = (angle) => size * (0.9 - 0.3 * Math.pow(Math.abs(angle) / 1.4, 2) + noise3(angle * 3.1, design * 7, 0) * 0.16);
+    const line = (x0, y0, x1, y1, width, tone) => {
+      g.strokeStyle = `rgb(${tone},${tone},${tone})`;
+      g.lineWidth = width;
+      g.beginPath();
+      g.moveTo(x0, y0);
+      g.lineTo(x1, y1);
+      g.stroke();
+    };
+    const inside = (x, y) => {
+      const dx = x - ox, dy = oy - y;
+      const angle = Math.atan2(dx, dy);
+      return Math.abs(angle) < 1.45 && Math.hypot(dx, dy) < reach(angle) && Math.abs(dx) < size * 0.48 && y > 12;
+    };
+    const twig = (x, y, angle, length, width) => {
+      const tone = r.int(185, 255);
+      let a = angle;
+      for (let d = 0; d < length; d += 13) {
+        a += r.range(-0.22, 0.22);
+        const nx = x + Math.sin(a) * 13, ny = y - Math.cos(a) * 13;
+        if (!inside(nx, ny)) return;
+        line(x, y, nx, ny, width, tone);
+        if (r() < 0.3) {
+          const s = a + r.sign() * r.range(0.8, 1.3), len = r.range(8, 17);
+          line(nx, ny, nx + Math.sin(s) * len, ny - Math.cos(s) * len, width * 0.8, tone);
+        }
+        x = nx;
+        y = ny;
       }
-    }
-    if (depth <= 0 || p.y > H) return;
-    const forks = depth > 2 ? 3 : 2;
-    for (let f = 0; f < forks; f++) {
-      const spread = (f - (forks - 1) / 2) * r.range(0.42, 0.7) + r.range(-0.18, 0.18);
-      const start = pts[1 + (f % steps)];
-      stem(start, a + spread, length * r.range(0.72, 0.9), radius * 0.66, depth - 1);
-    }
-  };
-  m.tube([V(0, -0.08, 0), V(0, 0.1, 0)], () => 0.035, 5, () => [0, 0.7], { cap: false });
-  for (const a of [-0.65, 0, 0.62]) stem(V(0, 0.07, 0), a + r.range(-0.15, 0.15), r.range(0.3, 0.38), 0.017, [3, 2, 1][lod]);
-  return m.build();
+    };
+    const rib = (x, y, angle, width, depth) => {
+      let a = angle, side = r.sign(), step = 0;
+      while (width > 2.4) {
+        const radial = Math.atan2(x - ox, oy - y + 60);
+        a += r.range(-0.12, 0.12) + (radial - a) * 0.07;
+        const nx = x + Math.sin(a) * 15, ny = y - Math.cos(a) * 15;
+        if (!inside(nx, ny)) return;
+        line(x, y, nx, ny, width, r.int(160, 215));
+        x = nx;
+        y = ny;
+        step++;
+        twig(x, y, a + side * r.range(0.8, 1.15), r.range(30, 84), 3.7);
+        if (step % 2) twig(x, y, a - side * r.range(0.8, 1.15), r.range(22, 58), 3.2);
+        side = -side;
+        if (depth > 0 && step % 7 === 4) rib(x, y, a + side * r.range(0.35, 0.65), width * 0.72, depth - 1);
+        width *= 0.972;
+      }
+    };
+    line(ox, size, ox, oy - 30, 28, 140);
+    for (const angle of [-1.12, -0.66, -0.22, 0.24, 0.68, 1.12]) rib(ox, oy - 24, angle + r.range(-0.09, 0.09), 11, 1);
+  }
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.NoColorSpace;
+  t.anisotropy = 8;
+  return t;
 }
 
 /** A cluster of tube sponges. */

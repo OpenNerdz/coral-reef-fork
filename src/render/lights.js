@@ -20,11 +20,11 @@ export function createLights(scene, { shadowSize = 2048 } = {}) {
   sun.shadow.radius = 2.5;
   scene.add(sun, sun.target);
 
-  const underSky = new THREE.Color('#a6e2ee');
-  const underGround = new THREE.Color('#cfc29c');
+  const underSky = new THREE.Color('#b4dcf2');
+  const underGround = new THREE.Color('#d9c4a0');
   const airSky = new THREE.Color('#b9d4f5');
   const airGround = new THREE.Color('#b9ab87');
-  const fill = new THREE.HemisphereLight(underSky, underGround, 2.1);
+  const fill = new THREE.HemisphereLight(underSky, underGround, 1.35);
   scene.add(fill);
 
   const forward = new THREE.Vector3();
@@ -47,7 +47,7 @@ export function createLights(scene, { shadowSize = 2048 } = {}) {
       sun.target.updateMatrixWorld();
       fill.color.copy(above ? airSky : underSky);
       fill.groundColor.copy(above ? airGround : underGround);
-      fill.intensity = above ? 1.1 : 2.1;
+      fill.intensity = above ? 1.1 : 1.35;
     },
   };
 }
