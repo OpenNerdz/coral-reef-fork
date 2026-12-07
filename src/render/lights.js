@@ -1,0 +1,53 @@
+// One sun and one fill. The sun carries the caustics and casts shadows in a box that follows the swimmer;
+// the fill is the light of the water above and the bounce off white sand below.
+import * as THREE from 'three/webgpu';
+import { SUN_DIR } from '../core/config.js';
+import { SUN_DIR_WATER, sunColorNode } from './optics.js';
+
+export function createLights(scene, { shadowSize = 2048 } = {}) {
+  const sun = new THREE.DirectionalLight(0xffffff, 1);
+  sun.colorNode = sunColorNode;
+  sun.castShadow = true;
+  sun.shadow.mapSize.set(shadowSize, shadowSize);
+  const box = 22;
+  const c = sun.shadow.camera;
+  c.left = c.bottom = -box;
+  c.right = c.top = box;
+  c.near = 1;
+  c.far = 110;
+  sun.shadow.bias = -0.0004;
+  sun.shadow.normalBias = 0.025;
+  sun.shadow.radius = 2.5;
+  scene.add(sun, sun.target);
+
+  const underSky = new THREE.Color('#a6e2ee');
+  const underGround = new THREE.Color('#cfc29c');
+  const airSky = new THREE.Color('#b9d4f5');
+  const airGround = new THREE.Color('#b9ab87');
+  const fill = new THREE.HemisphereLight(underSky, underGround, 2.1);
+  scene.add(fill);
+
+  const forward = new THREE.Vector3();
+  const texel = (box * 2) / shadowSize;
+  return {
+    sun,
+    fill,
+    update(camera) {
+      const above = camera.position.y > 0.05;
+      const dir = above ? SUN_DIR : SUN_DIR_WATER;
+      camera.getWorldDirection(forward);
+      forward.y = 0;
+      forward.normalize();
+      const tx = camera.position.x + forward.x * 11;
+      const tz = camera.position.z + forward.z * 11;
+      // snapping the box to whole texels stops shadow edges from crawling as you swim
+      const snap = texel * 4;
+      sun.target.position.set(Math.round(tx / snap) * snap, -5, Math.round(tz / snap) * snap);
+      sun.position.copy(sun.target.position).addScaledVector(dir, 55);
+      sun.target.updateMatrixWorld();
+      fill.color.copy(above ? airSky : underSky);
+      fill.groundColor.copy(above ? airGround : underGround);
+      fill.intensity = above ? 1.1 : 2.1;
+    },
+  };
+}
