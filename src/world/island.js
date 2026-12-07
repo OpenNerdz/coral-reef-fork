@@ -13,28 +13,35 @@ import { waveHeight } from './waves.js';
 
 const V = (x = 0, y = 0, z = 0) => new THREE.Vector3(x, y, z);
 
-function coastline(a) {
-  return ISLAND.r * (1 + fbm2(Math.cos(a) * 1.7 + 5, Math.sin(a) * 1.7, 3) * 0.42);
+/** Far islets that give the horizon something in every direction. */
+const ISLETS = [
+  { x: -270, z: -190, r: 34, seed: 9 },
+  { x: -150, z: 260, r: 46, seed: 23 },
+  { x: 285, z: 120, r: 30, seed: 41 },
+];
+
+function coastline(a, isle = ISLAND) {
+  return isle.r * (1 + fbm2(Math.cos(a) * 1.7 + 5 + (isle.seed ?? 0), Math.sin(a) * 1.7, 3) * 0.42);
 }
 
 /** Ground height of the island at distance d from its centre, along angle a. */
-function ground(d, a) {
-  const edge = coastline(a);
+function ground(d, a, isle = ISLAND) {
+  const edge = coastline(a, isle);
   const t = (edge - d) / edge; // 0 at the waterline, 1 in the middle
   if (t < 0) return t * 14;
   return Math.min(1.9, t * 14) + smooth(0.15, 0.6, t) * fbm2(d * 0.07, a * 6, 3) * 1.2;
 }
 
-function islandGround() {
+function islandGround(isle = ISLAND) {
   const rings = 40, segments = 128;
   const position = [], index = [], inland = [];
   for (let j = 0; j <= rings; j++) {
     const k = j / rings;
     for (let i = 0; i <= segments; i++) {
       const a = (i / segments) * Math.PI * 2;
-      const d = coastline(a) * 1.12 * k;
-      position.push(ISLAND.x + Math.cos(a) * d, ground(d, a), ISLAND.z + Math.sin(a) * d);
-      inland.push(1 - d / coastline(a));
+      const d = coastline(a, isle) * 1.12 * k;
+      position.push(isle.x + Math.cos(a) * d, ground(d, a, isle), isle.z + Math.sin(a) * d);
+      inland.push(1 - d / coastline(a, isle));
     }
   }
   const w = segments + 1;
@@ -106,9 +113,9 @@ function shrubGeometry(seed) {
   return m.build();
 }
 
-function vegetation() {
-  const group = new THREE.Group();
-  const r = rng(2024);
+let plantKit = null;
+function plants() {
+  if (plantKit) return plantKit;
   const wp = positionWorld;
   const leafMat = new THREE.MeshStandardNodeMaterial({ roughness: 0.75, side: THREE.DoubleSide });
   const shade = attribute('aShade', 'vec2');
@@ -130,21 +137,33 @@ function vegetation() {
     return mix(c, color('#8aa545'), smoothstep(0.6, 0.8, b.b).mul(0.6)).mul(shade.y).mul(a.a.mul(0.5).add(0.72));
   })();
 
+  plantKit = {
+    leafMat, trunkMat, bushMat,
+    palms: [palmGeometry(1), palmGeometry(2), palmGeometry(3)],
+    shrubs: [shrubGeometry(0), shrubGeometry(11), shrubGeometry(22)],
+  };
+  return plantKit;
+}
+
+function vegetation(isle = ISLAND, { palmCount = 120, shrubCount = 340 } = {}) {
+  const group = new THREE.Group();
+  const r = rng(2024 + (isle.seed ?? 0));
+  const { leafMat, trunkMat, bushMat, palms, shrubs } = plants();
   const spot = (minIn, maxIn) => {
     const a = r() * Math.PI * 2;
-    const edge = coastline(a);
+    const edge = coastline(a, isle);
     const d = edge * (1 - (minIn + (maxIn - minIn) * Math.sqrt(r())));
-    return [ISLAND.x + Math.cos(a) * d, ground(d, a), ISLAND.z + Math.sin(a) * d, a];
+    return [isle.x + Math.cos(a) * d, ground(d, a, isle), isle.z + Math.sin(a) * d, a];
   };
   const m = new THREE.Matrix4(), q = new THREE.Quaternion(), e = new THREE.Euler();
 
-  const palms = [palmGeometry(1), palmGeometry(2), palmGeometry(3)];
   for (const [v, p] of palms.entries()) {
-    const n = 120;
+    const n = palmCount;
     const trunk = new THREE.InstancedMesh(p.trunk, trunkMat, n);
     const leaves = new THREE.InstancedMesh(p.leaves, leafMat, n);
     for (let i = 0; i < n; i++) {
-      const [x, y, z] = spot(i < 34 ? 0.12 : 0.18, i < 34 ? 0.2 : 0.95);
+      const edge = i < n * 0.28;
+      const [x, y, z] = spot(edge ? 0.12 : 0.18, edge ? 0.2 : 0.95);
       q.setFromEuler(e.set(0, r() * 7, 0));
       const s = r.range(0.65, 1.25);
       m.compose(V(x, y - 0.2, z), q, V(s, s * r.range(0.9, 1.2), s));
@@ -155,8 +174,8 @@ function vegetation() {
     group.add(trunk, leaves);
   }
   for (let v = 0; v < 3; v++) {
-    const n = 340;
-    const mesh = new THREE.InstancedMesh(shrubGeometry(v * 11), bushMat, n);
+    const n = shrubCount;
+    const mesh = new THREE.InstancedMesh(shrubs[v], bushMat, n);
     for (let i = 0; i < n; i++) {
       // a taller, thicker band toward the beach hides the bare trunks, as broadleaf scrub does
       const rim = i < n * 0.45;
@@ -435,6 +454,7 @@ export function createIsland() {
   const group = new THREE.Group();
   group.name = 'island';
   group.add(islandGround(), vegetation(), villas());
+  for (const isle of ISLETS) group.add(islandGround(isle), vegetation(isle, { palmCount: Math.round(isle.r * 1.1), shrubCount: Math.round(isle.r * 3.4) }));
 
   const boat = dhoni();
   const mooring = V(19, 0, -25);

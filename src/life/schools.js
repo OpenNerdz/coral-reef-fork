@@ -36,6 +36,9 @@ const FLOCKS = [
     anchor: (t) => [-4.4 + Math.sin(t * 0.11) * 0.6, -3.7 + Math.sin(t * 0.17) * 0.2, 1.2 + Math.cos(t * 0.08) * 0.8] },
   { name: 'anthias-c', species: 'anthias', count: 130, size: 0.11, spread: 2.2, speed: [0.12, 0.7], near: 0.6, gap: 0.22, orbit: 0.1, wander: 0.55, flee: [1.8, 9],
     anchor: (t) => [12.6 + Math.sin(t * 0.08) * 0.8, -2.9, -20.5 + Math.cos(t * 0.1) * 1.2] },
+  // over the sea-fan wall by the drop-off
+  { name: 'anthias-d', species: 'anthias', count: 150, size: 0.11, spread: 2.0, speed: [0.12, 0.7], near: 0.6, gap: 0.22, orbit: 0.1, wander: 0.55, flee: [1.6, 9],
+    anchor: (t) => [-29.4 + Math.sin(t * 0.09) * 0.8, -2.55 + Math.sin(t * 0.15) * 0.25, -30.6 + Math.cos(t * 0.11) * 1.1] },
   { name: 'chromis', species: 'chromis', count: 150, size: 0.075, spread: 1.5, speed: [0.1, 0.55], near: 0.45, gap: 0.14, orbit: 0.12, wander: 0.5, flee: [1.6, 10],
     anchor: (t) => [-6.6 + Math.sin(t * 0.1) * 0.9, -2.9 + Math.sin(t * 0.2) * 0.2, -8.2 + Math.cos(t * 0.12) * 0.9] },
   { name: 'snappers', species: 'snapper', count: 190, size: 0.24, spread: 2.1, speed: [0.35, 1.5], near: 0.95, gap: 0.36, orbit: 0.5, wander: 0.18, flee: [2.6, 14],

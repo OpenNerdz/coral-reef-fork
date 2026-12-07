@@ -274,7 +274,7 @@ export function createTurtleModel() {
   root.name = 'turtle';
 
   const shellMat = skin(carapacePainting(), { roughness: 0.55, glow: 0.1 });
-  const rimMat = skin(scalePainting(512, 64, [26, 1], { border: [150, 122, 76], dark: [70, 50, 28], warm: [118, 86, 44], seed: 21 }), { glow: 0.1 });
+  const rimMat = skin(scalePainting(512, 64, [26, 1], { border: [196, 170, 116], dark: [112, 86, 48], warm: [158, 120, 66], seed: 21 }), { glow: 0.1 });
   const bellyMat = skin(scalePainting(256, 256, [5, 5], { border: [176, 150, 96], dark: [214, 196, 140], warm: [232, 214, 158], seed: 11 }), { glow: 0.14 });
   const headMat = skin(scalePainting(512, 384, [13, 16], { paleBelow: true, seed: 5 }), { glow: 0.12 });
   const flipperMat = skin(scalePainting(768, 384, [17, 12], { seed: 8 }), { glow: 0.12 });
@@ -298,9 +298,9 @@ export function createTurtleModel() {
   const neck = new THREE.Group();
   neck.position.set(0.37, 0.0, 0);
   body.add(neck);
-  add(neck, loft([[-0.02, -0.005, 0.07, 0.1], [0.07, 0.0, 0.058, 0.072], [0.13, 0.008, 0.052, 0.06], [0.17, 0.014, 0.058, 0.066]]), headMat);
+  add(neck, loft([[-0.02, -0.005, 0.07, 0.1], [0.08, 0.0, 0.058, 0.072], [0.15, 0.009, 0.052, 0.06], [0.195, 0.016, 0.058, 0.066]]), headMat);
   const head = new THREE.Group();
-  head.position.set(0.16, 0.014, 0);
+  head.position.set(0.185, 0.016, 0);
   neck.add(head);
   add(head, loft([
     [-0.025, 0.0, 0.052, 0.06], [0.035, 0.008, 0.068, 0.074], [0.085, 0.012, 0.067, 0.072], [0.13, 0.006, 0.052, 0.054],

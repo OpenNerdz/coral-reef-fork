@@ -3,11 +3,12 @@
 import * as THREE from 'three/webgpu';
 import {
   Fn, Loop, pass, rtt, uniform, uv, vec2, vec3, vec4, float, texture, screenCoordinate, interleavedGradientNoise,
-  getViewPosition, length, normalize, max, min, exp, dot, pow, smoothstep, mix, renderOutput, luminance,
+  getViewPosition, length, normalize, max, min, exp, dot, pow, smoothstep, mix, renderOutput, luminance, floor, fract, abs, hash,
+  step,
 } from 'three/tsl';
 import { bloom } from 'three/addons/tsl/display/BloomNode.js';
 import { uniforms } from './optics.js';
-import { detailTexture } from './surface-detail.js';
+import { detailTexture, detailSlopeTexture } from './surface-detail.js';
 
 export function createPost({ renderer, scene, camera, causticTexture, beamSteps = 28, samples = 4, show = null }) {
   const pipeline = new THREE.RenderPipeline(renderer);
@@ -58,8 +59,47 @@ export function createPost({ renderer, scene, camera, causticTexture, beamSteps 
   beams.setResolutionScale(0.5);
 
   const beamTexel = uniform(new THREE.Vector2(1 / 960, 1 / 540));
+
+  // Water on the lens just after surfacing: a sheet draining downward, then a few drops that slide and dry.
+  const wetness = uniform(0);
+  const wetTime = uniform(10);
+  const slopeTex = detailSlopeTexture();
+  const lens = Fn(() => {
+    const p = uv();
+    const t = wetTime;
+    // smooth, broad lumps of water stretched downward, read from a blurred mip so there is no grain
+    const run = texture(slopeTex, p.mul(vec2(0.85, 0.3)).add(vec2(0, t.mul(-0.5)))).level(float(3.2)).rg.mul(2).sub(1);
+    // the draining edge is uneven across the lens and soft
+    const uneven = texture(slopeTex, vec2(p.x.mul(0.8), t.mul(0.07))).level(float(3.5)).r.sub(0.5);
+    const front = t.mul(t).mul(2.6).add(t.mul(0.5)).sub(0.12).add(uneven.mul(0.5));
+    const sheet = smoothstep(front.sub(0.05), front.add(0.3), p.y);
+    let offset = run.mul(0.07).mul(sheet);
+    // the thick lip of the sheet bends the picture most
+    const lip = smoothstep(0.16, 0.0, abs(p.y.sub(front.add(0.08))));
+    offset = offset.add(vec2(run.x.mul(0.018), lip.mul(-0.028)).mul(lip));
+
+    const grid = vec2(15, 8.5);
+    const g = p.mul(grid).add(vec2(run.x.mul(0.1), t.mul(-0.22))).add(vec2(0, 40));
+    const cell = floor(g);
+    const id = cell.x.add(cell.y.mul(61));
+    const centre = vec2(hash(id), hash(id.add(19))).mul(0.5).add(0.25);
+    const d = fract(g).sub(centre);
+    const radius = hash(id.add(43)).mul(hash(id.add(97))).mul(0.17).add(0.045);
+    // no two drops are round: wobble the outline, and let them hang a little long
+    const wobble = texture(slopeTex, g.mul(0.37)).level(float(2)).rg.mul(2).sub(1);
+    const r = length(d.add(wobble.mul(radius.mul(0.45))).mul(vec2(1.12, 0.82)));
+    const alive = step(0.84, hash(id.add(71))).mul(smoothstep(0.0, 0.4, hash(id.add(5)).mul(1.3).add(0.5).sub(t)));
+    const drop = smoothstep(radius, radius.mul(0.55), r).mul(alive).mul(float(1).sub(sheet));
+    // a drop is a tiny lens: it shows the scene behind it flipped and shrunk
+    offset = offset.add(d.div(grid).mul(-1.6).mul(drop));
+    const glint = smoothstep(0.35, 0.0, length(d.add(vec2(radius.mul(0.35), radius.mul(0.4))).div(radius))).mul(drop);
+    const edge = smoothstep(radius.mul(0.65), radius, r).mul(drop);
+    return vec4(offset.mul(wetness), lip.mul(0.05).add(glint.mul(0.22)).mul(wetness), edge.mul(wetness).mul(0.45));
+  });
+
   const composite = Fn(() => {
-    const st = uv();
+    const water = lens();
+    const st = uv().add(water.xy);
     // a small tent blur removes the march jitter without smearing the shafts
     let b = beams.sample(st).r.mul(4);
     for (const [x, y, w] of [[1.5, 0, 2], [-1.5, 0, 2], [0, 1.5, 2], [0, -1.5, 2], [1.5, 1.5, 1], [-1.5, 1.5, 1], [1.5, -1.5, 1], [-1.5, -1.5, 1]]) {
@@ -68,7 +108,7 @@ export function createPost({ renderer, scene, camera, causticTexture, beamSteps 
     b = b.div(16);
     const base = color.sample(st);
     const light = vec3(0.55, 0.93, 0.95).mul(b).mul(0.13).mul(beamStrength);
-    return vec4(base.rgb.add(light), base.a);
+    return vec4(base.rgb.add(light).mul(float(1).sub(water.w.mul(0.22))).add(water.z), base.a);
   })();
 
   const lit = rtt(composite);
@@ -96,6 +136,8 @@ export function createPost({ renderer, scene, camera, causticTexture, beamSteps 
     scenePass,
     bloom: glow,
     beamStrength,
+    wetness,
+    wetTime,
     saturation,
     contrast,
     render() {

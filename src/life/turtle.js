@@ -52,12 +52,13 @@ export function createTurtle() {
     const c = Math.cos(theta), s = Math.sin(theta);
     for (const f of flippers) {
       if (f.isFront) {
-        const flap = -0.06 + 0.62 * effort * c;
-        const sweep = -0.3 + 0.34 * effort * c;
+        // gliding, the long blades hang swept back and low with their faces tipped forward
+        const flap = -0.2 + 0.66 * effort * c;
+        const sweep = -0.38 + 0.34 * effort * c;
         f.pivot.rotation.y = f.side * sweep;
         f.pivot.rotation.x = -f.side * flap;
-        f.pivot.rotation.z = -0.5 * effort * s - 0.05;
-        f.mesh.userData.bend = 0.085 * effort * s - 0.02;
+        f.pivot.rotation.z = -0.5 * effort * s - 0.24;
+        f.mesh.userData.bend = 0.085 * effort * s - 0.055;
       } else {
         const wag = Math.sin(age * 1.1 + f.side) * 0.1 + 0.08 * effort * Math.sin(theta - 1.2);
         f.pivot.rotation.y = f.side * (-1.02 + wag);
@@ -86,7 +87,7 @@ export function createTurtle() {
       const distance = toPlayer.length();
       forward.set(Math.cos(yaw) * Math.cos(pitch), Math.sin(pitch), -Math.sin(yaw) * Math.cos(pitch));
 
-      if (!following && (age > 7 || (age > 1.5 && (distance > 5 || playerVelocity.length() > 0.5)))) {
+      if (!following && (age > 16 || (age > 1.5 && (distance > 5 || playerVelocity.length() > 0.5)))) {
         following = true;
         let best = 1e9;
         for (let i = 0; i < samples; i++) {
@@ -106,7 +107,10 @@ export function createTurtle() {
           pointAt(u, target);
         }
         const floor = seabed(target.x, target.z) + 1.15 + reefness(target.x, target.z) * 0.5;
-        target.y = Math.max(target.y + Math.sin(time * 0.17) * 0.35, floor);
+        let cruise = target.y + Math.sin(time * 0.17) * 0.35;
+        // alongside a swimmer it rides a little below the eye, where its shell catches the light
+        if (distance < 6 && camera.position.y < -0.6) cruise = camera.position.y - 0.55;
+        target.y = Math.max(cruise, floor);
 
         breathClock -= dt;
         if (breathClock <= 0 && distance > 2) {

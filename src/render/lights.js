@@ -27,14 +27,15 @@ export function createLights(scene, { shadowSize = 2048 } = {}) {
   const fill = new THREE.HemisphereLight(underSky, underGround, 1.35);
   scene.add(fill);
 
-  const forward = new THREE.Vector3();
+  const forward = new THREE.Vector3(), dir = new THREE.Vector3();
   const texel = (box * 2) / shadowSize;
   return {
     sun,
     fill,
     update(camera) {
-      const above = camera.position.y > 0.05;
-      const dir = above ? SUN_DIR : SUN_DIR_WATER;
+      // ease between the underwater and open-air light so surfacing never pops
+      const air = THREE.MathUtils.smoothstep(camera.position.y, -0.5, 0.35);
+      dir.copy(SUN_DIR_WATER).lerp(SUN_DIR, air).normalize();
       camera.getWorldDirection(forward);
       forward.y = 0;
       forward.normalize();
@@ -45,9 +46,9 @@ export function createLights(scene, { shadowSize = 2048 } = {}) {
       sun.target.position.set(Math.round(tx / snap) * snap, -5, Math.round(tz / snap) * snap);
       sun.position.copy(sun.target.position).addScaledVector(dir, 55);
       sun.target.updateMatrixWorld();
-      fill.color.copy(above ? airSky : underSky);
-      fill.groundColor.copy(above ? airGround : underGround);
-      fill.intensity = above ? 1.1 : 1.35;
+      fill.color.copy(underSky).lerp(airSky, air);
+      fill.groundColor.copy(underGround).lerp(airGround, air);
+      fill.intensity = 1.35 + (1.1 - 1.35) * air;
     },
   };
 }

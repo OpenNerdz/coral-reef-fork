@@ -18,6 +18,8 @@ import { createMarineSnow, createParticlePool } from './fx/particles.js';
 import { createIsland } from './world/island.js';
 import { waveHeight } from './world/waves.js';
 import { CAMERAS } from './world/cameras.js';
+import { createSwimmer } from './play/swimmer.js';
+import { createBreach } from './play/breach.js';
 
 const status = document.getElementById('status');
 
@@ -92,24 +94,31 @@ async function main() {
     show: FLAGS.show,
   });
 
+  const swimmer = createSwimmer({ camera, element: canvas, colonies: reef.placed });
+  const breach = createBreach({ swimmer, particles, post, renderer, camera, world });
+
+  let baseFov = 62;
   const resize = () => {
     renderer.setPixelRatio(pixelRatioFor(innerWidth, innerHeight, quality.maxPixels));
     renderer.setSize(innerWidth, innerHeight);
     camera.aspect = innerWidth / innerHeight;
     // keep the reef wide on a phone held upright
-    camera.fov = camera.aspect < 1 ? 76 : 62;
+    baseFov = camera.aspect < 1 ? 76 : 62;
+    camera.fov = baseFov;
     camera.updateProjectionMatrix();
   };
   addEventListener('resize', resize);
   resize();
 
-  camera.position.set(...CAMERAS.hero.position);
-  camera.lookAt(...CAMERAS.hero.target);
+  swimmer.setPose(CAMERAS.hero.position, CAMERAS.hero.target);
 
   const tick = (dt) => {
     world.time += dt;
     uniforms.time.value = world.time;
+    // you move first: the fish, the turtle and the culling all react to where you are
+    swimmer.update(dt, world.time, baseFov);
     for (const s of systems) s.update(dt, world.time, camera);
+    breach.update(dt, world.time);
     lights.update(camera);
     // sunbeams only exist seen from under the water
     const eyeDepth = waveHeight(camera.position.x, camera.position.z, world.time) - camera.position.y;
@@ -134,18 +143,19 @@ async function main() {
   installWorldTaste({
     camera,
     cameras: CAMERAS,
+    setView: (c) => swimmer.setPose(c.position, c.target),
     setTimeScale: (s) => { world.timeScale = s; },
     ready,
   });
 
   // Hooks for the recorder and the test scripts.
   window.__reef = {
-    renderer, scene, camera, world, post,
+    renderer, scene, camera, world, post, swimmer, turtle, fishes, schools, particles, anemones,
     freeze() { world.frozen = true; },
     advance(dt) { tick(dt); },
     setView(position, target) {
-      camera.position.set(...position);
-      camera.lookAt(...target);
+      swimmer.setPose(position, target);
+      if (world.frozen) tick(0);
     },
     stats: () => ({ drawCalls: renderer.info.render.drawCalls, triangles: renderer.info.render.triangles }),
   };

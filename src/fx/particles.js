@@ -33,7 +33,8 @@ export function createMarineSnow(count = 4000) {
   const fade = smoothstep(0.25, 0.9, distance).mul(smoothstep(9, 4, distance)).mul(smoothstep(0.02, -0.3, at.y));
   const twinkle = sin(t.mul(1.7).add(seed.x.mul(90))).mul(0.3).add(0.7);
   material.colorNode = vec3(0.86, 0.98, 1.0);
-  material.opacityNode = round.mul(fade).mul(twinkle).mul(0.55);
+  // seen from above, nothing in the water may draw over the surface
+  material.opacityNode = round.mul(fade).mul(twinkle).mul(0.55).mul(smoothstep(0.02, -0.1, cameraPosition.y));
   const sprite = new THREE.Sprite(material);
   sprite.count = count;
   sprite.frustumCulled = false;
@@ -58,7 +59,8 @@ export function createParticlePool(max = 900) {
   material.transparent = true;
   material.depthWrite = false;
   material.positionNode = d.xyz;
-  material.scaleNode = vec2(d.w, d.w);
+  // drops in the air are drawn out along their fall
+  material.scaleNode = vec2(d.w, d.w.mul(s.w.add(1)));
   const look = Fn(() => {
     const p = uv().sub(0.5).mul(2);
     const r = length(p);
@@ -70,12 +72,14 @@ export function createParticlePool(max = 900) {
     const bubbleColor = mix(vec3(0.55, 0.86, 0.92), vec3(1.0), rim.mul(0.7).add(spark)).add(spark.mul(1.2));
     const bubbleAlpha = disc.mul(rim.mul(0.72).add(0.09).add(spark.mul(0.8)).add(under.mul(0.35)));
     const crumb = vec4(color('#d8cbb0'), disc.mul(0.9));
-    const drop = vec4(mix(vec3(0.75, 0.9, 1.0), vec3(1.6), spark), disc.mul(rim.mul(0.4).add(0.45)));
+    const drop = vec4(mix(vec3(0.82, 0.93, 1.0), vec3(1.7), spark.add(smoothstep(0.6, 0.0, r).mul(0.5))), smoothstep(1.0, 0.35, r).mul(0.85));
     const bubble = vec4(bubbleColor, bubbleAlpha);
     return select(s.x.lessThan(0.5), bubble, select(s.x.lessThan(1.5), crumb, drop));
   })();
   material.colorNode = look.rgb;
-  material.opacityNode = look.a.mul(s.y);
+  // bubbles and crumbs are under the surface: hide them from an eye above it
+  const hidden = cameraPosition.y.greaterThan(0.0).and(s.x.lessThan(1.5)).and(d.y.lessThan(0.0));
+  material.opacityNode = look.a.mul(s.y).mul(select(hidden, float(0), float(1)));
 
   const sprite = new THREE.Sprite(material);
   sprite.count = max;
@@ -117,7 +121,7 @@ export function createParticlePool(max = 900) {
     sprite,
     bubbles: (at, count, opts) => burst(BUBBLE, at, count, opts),
     crumbs: (at, count, opts) => burst(CRUMB, at, count, { speed: [0.04, 0.22], size: [0.006, 0.016], life: [1.4, 2.8], spread: 0.08, ...opts }),
-    spray: (at, count, opts) => burst(DROP, at, count, { speed: [0.5, 2.6], up: 1.4, size: [0.008, 0.034], life: [0.6, 1.5], spread: 0.4, ...opts }),
+    spray: (at, count, opts) => burst(DROP, at, count, { speed: [0.5, 2.6], up: 1.4, size: [0.005, 0.017], life: [0.5, 1.1], spread: 0.4, ...opts }),
     update(dt, time, camera) {
       for (const vent of vents) {
         if (vent.at.distanceToSquared(camera.position) > 24 * 24) continue;
@@ -167,6 +171,7 @@ export function createParticlePool(max = 900) {
         data[k + 3] = alpha > 0 ? q.size * (q.kind === BUBBLE ? 1 + Math.max(0, q.p.y + 3) * 0.08 : 1) : 0;
         style[k] = q.kind;
         style[k + 1] = alpha;
+        style[k + 3] = q.kind === DROP ? Math.min(2.4, Math.abs(q.v.y) * 0.75) : 0;
       }
       dataAttr.needsUpdate = true;
       styleAttr.needsUpdate = true;

@@ -207,7 +207,7 @@ export function createReef({ lodNear = 11, lodMid = 26, density = 1 } = {}) {
     colonise(recipe, sampler, Math.round(area * 9 * density), { filter: (n) => !BIG.has(n), scale: [0.6, 1.5], squeeze: 0.66 });
     // small colonies fill the cracks, then rubble
     colonise(recipe, sampler, Math.round(area * 10 * density), { filter: (n) => !BIG.has(n) || n === 'boulder', scale: [0.34, 0.65], squeeze: 0.46 });
-    colonise({ crust: 1 }, sampler, Math.round(area * 9 * density), { scale: [0.55, 1.5], squeeze: 0.3, keepPath: 0.95, minReef: 0.3 });
+    colonise({ crust: 1 }, sampler, Math.round(area * 15 * density), { scale: [0.55, 1.7], squeeze: 0.25, keepPath: 0.95, minReef: 0.3 });
     colonise({ rubble: 1 }, sampler, Math.round(area * 3.5 * density), { scale: [0.5, 1.6], squeeze: 0.45, keepPath: 0.7, minReef: 0.2 });
     colonise({ starfish: 1 }, sampler, 2, { scale: [0.7, 1.1], squeeze: 0.3, keepPath: 0.9, minReef: 0.2 });
   }
