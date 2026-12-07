@@ -32,7 +32,7 @@ export const uniforms = {
   waterOpen: uniform(lin('#0566c6')),
   waterUp: uniform(lin('#58d2ee')),
   waterDown: uniform(lin('#0b6d86')),
-  absorb: uniform(new THREE.Vector3(0.052, 0.013, 0.009)), // per metre of view path
+  absorb: uniform(new THREE.Vector3(0.044, 0.013, 0.009)), // per metre of view path
   haze: uniform(0.021),                                     // how fast the water colour takes over
   causticStrength: uniform(1.0),
   causticTile: uniform(4.6),

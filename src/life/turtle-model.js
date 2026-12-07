@@ -325,9 +325,9 @@ export function createTurtleModel() {
 
   const front = flipperGeometry({
     length: 0.62,
-    lead: lerpTable([[0, 0.085], [0.18, 0.125], [0.42, 0.118], [0.66, 0.046], [0.84, -0.062], [1, -0.2]]),
-    trail: lerpTable([[0, -0.095], [0.18, -0.085], [0.42, -0.11], [0.66, -0.17], [0.84, -0.22], [1, -0.232]]),
-    thickness: 0.024,
+    lead: lerpTable([[0, 0.092], [0.18, 0.14], [0.42, 0.136], [0.66, 0.062], [0.84, -0.048], [1, -0.2]]),
+    trail: lerpTable([[0, -0.11], [0.18, -0.11], [0.42, -0.142], [0.66, -0.2], [0.84, -0.245], [1, -0.244]]),
+    thickness: 0.032,
   });
   const rear = flipperGeometry({
     length: 0.27,

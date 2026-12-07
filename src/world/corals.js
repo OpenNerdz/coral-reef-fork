@@ -359,12 +359,16 @@ export function tubes(seed, lod) {
     const top = base.clone().add(V(out.x, h, out.z));
     const rad = r.range(0.038, 0.062);
     const shade = (t) => [t > 0.92 ? 1 : t * 0.25, 0.45 + 0.55 * t];
-    const pts = [base, mid, top];
-    m.tube(pts, (k) => rad * [0.7, 1.0, 1.12][k], sides, shade, { cap: false, bump: lod ? 0 : 0.28, bumpScale: 22 });
+    // a waist and a swelling, never a straight pipe
+    const low = base.clone().lerp(mid, 0.5).add(V(r.range(-0.03, 0.03), 0, r.range(-0.03, 0.03)));
+    const high = mid.clone().lerp(top, 0.5).add(V(r.range(-0.03, 0.03), 0, r.range(-0.03, 0.03)));
+    const pts = [base, low, mid, high, top];
+    const girth = [0.72, r.range(1.0, 1.25), r.range(0.82, 1.0), r.range(1.0, 1.2), 1.08];
+    m.tube(pts, (k) => rad * girth[k], sides, shade, { cap: false, bump: lod ? 0 : 0.55, bumpScale: 19 });
     // rim and the dark inside
     const dir = top.clone().sub(mid).normalize();
     const lip = top.clone().addScaledVector(dir, 0.012);
-    m.tube([top, lip], (k) => rad * [1.12, 0.84][k], sides, () => [1, 1], { cap: false });
+    m.tube([top, lip], (k) => rad * [1.08, 0.82][k], sides, () => [0.8, 1], { cap: false });
     const inner = top.clone().addScaledVector(dir, -h * 0.35);
     m.tube([lip, inner], (k) => rad * [0.84, 0.45][k], sides, (t) => [0, 0.35 * (1 - t) + 0.03], { cap: true });
   }

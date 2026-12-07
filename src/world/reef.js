@@ -12,21 +12,21 @@ const SPECIES = {
   table: { variants: 3, material: 'branching', foot: 0.66, reach: 1.1, far: 80, tilt: 0.25,
     colors: ['#c3b468', '#dc8c46', '#a8a45e', '#cba676', '#94ac64', '#bc8050'] },
   digitate: { variants: 4, material: 'branching', foot: 0.25, reach: 0.4, far: 52, tilt: 0.7,
-    colors: ['#cba68c', '#c2a06c', '#dcaec4', '#a8b464', '#bc8cc8', '#ecc876', '#90a8d4', '#c8a060'] },
+    colors: ['#cba68c', '#c2a06c', '#e6a8cc', '#a8b464', '#c488d8', '#ecc876', '#8ea6e4', '#c8a060', '#d48cc0'] },
   cauliflower: { variants: 3, material: 'branching', foot: 0.23, reach: 0.36, far: 52, tilt: 0.7,
     colors: ['#ee9cb4', '#e48ca0', '#d4a476', '#f2b486', '#c0ac72', '#de7cae', '#b4a466'] },
   brain: { variants: 3, material: 'brain', foot: 0.46, reach: 0.65, far: 70, tilt: 0.6,
-    colors: ['#e2a452', '#c2ac48', '#a4b45a', '#d48c42'] },
+    colors: ['#d89a50', '#c0a44c', '#98a25c', '#cc8446', '#bc8a6c'] },
   boulder: { variants: 4, material: 'knobby', foot: 0.42, reach: 0.65, far: 75, tilt: 0.55,
-    colors: ['#c2ba88', '#a8aa78', '#dcc27c', '#b8a2a4', '#d0cca2', '#a2925e', '#dcb06a'] },
+    colors: ['#c8b680', '#9ea274', '#d6b470', '#bc96a4', '#d0c89c', '#a68c5c', '#cc9c64'] },
   leather: { variants: 2, material: 'leather', foot: 0.36, reach: 0.55, far: 55, tilt: 0.4,
-    colors: ['#c8b664', '#dcc472', '#b0ac74', '#ecce8a', '#bc9a84'] },
+    colors: ['#c0a45c', '#d0ac6c', '#98a068', '#d0a478', '#b48490'] },
   fan: { variants: 3, material: 'fan', foot: 0.28, reach: 1.1, far: 60, tilt: 0.2,
     colors: ['#ee9426', '#f4b436', '#e0522c', '#bb3d70', '#e8c647', '#9453a8', '#f07c24'] },
   tubes: { variants: 3, material: 'sponge', foot: 0.2, reach: 0.6, far: 48, tilt: 0.5,
-    colors: ['#9160bb', '#e0a430', '#d06a2a', '#5a7cc4', '#c84a6a', '#8a58a8'] },
+    colors: ['#9064b8', '#da9e34', '#d06c38', '#5c7cc0', '#c4506c', '#8856a8'] },
   crust: { variants: 4, material: 'knobby', foot: 0.2, reach: 0.28, far: 34, tilt: 1.0,
-    colors: ['#c86a8e', '#d9a23c', '#8fa04c', '#a8643c', '#b98ab4', '#d6c492', '#6f9a7a', '#c4503c'] },
+    colors: ['#cc688c', '#d4a042', '#8c9c52', '#ac664a', '#b88abc', '#d2c094', '#6c9678', '#c4523e'] },
   rubble: { variants: 3, material: 'knobby', foot: 0.1, reach: 0.18, far: 30, tilt: 1.0,
     colors: ['#bdb599', '#9e9a78', '#a8908e', '#d2cab0', '#8d9064', '#b8a374'] },
   starfish: { variants: 2, material: 'starfish', foot: 0.16, reach: 0.18, far: 24, tilt: 1.0, lods: 1,
@@ -40,7 +40,7 @@ const RECIPES = {
   fans: { fan: 3, tubes: 2.4, leather: 1.4, cauliflower: 1.6, digitate: 1.2, boulder: 1.4, staghorn: 0.5 },
   anemone: { boulder: 2.2, digitate: 2.4, cauliflower: 2, brain: 1, tubes: 0.6, leather: 0.8 },
   parrot: { boulder: 5, digitate: 1.8, brain: 2, cauliflower: 1, table: 0.4 },
-  patch: { boulder: 2.6, digitate: 2.2, cauliflower: 1.4, brain: 0.8, staghorn: 0.9, table: 0.5, leather: 0.7, fan: 0.2, tubes: 0.4 },
+  patch: { boulder: 1.6, digitate: 3.2, cauliflower: 2.4, brain: 0.6, staghorn: 1.2, table: 0.7, leather: 0.5, fan: 0.25, tubes: 0.5 },
 };
 
 /** Spots kept clear for anemones (and the creatures that live in them): x, z, radius. */
@@ -186,6 +186,12 @@ export function createReef({ lodNear = 11, lodMid = 26, density = 1 } = {}) {
   hand('table', -4.8, -0.4, { scale: 0.9, colorIndex: 3, lift: 0.2 });
   hand('leather', -2.3, 1.0, { scale: 1.1, colorIndex: 1 });
   hand('digitate', -3.7, 2.9, { scale: 1.2, colorIndex: 6 });
+  // colour where the first frame needs it
+  hand('cauliflower', -3.2, 5.7, { scale: 1.25, colorIndex: 3, lift: 0.05 });
+  hand('digitate', 1.9, 4.3, { scale: 1.05, colorIndex: 2, lift: 0.04 });
+  hand('cauliflower', 2.05, 5.75, { scale: 1.1, colorIndex: 5, lift: 0.04 });
+  hand('digitate', -2.2, 3.5, { scale: 1.05, colorIndex: 4, lift: 0.06 });
+  hand('fan', -4.6, 2.2, { scale: 0.85, yaw: 0.5, colorIndex: 3 });
   hand('starfish', -1.35, 5.2, { scale: 1.1, colorIndex: 0, sink: -0.02 });
   hand('starfish', 1.25, 1.4, { scale: 0.9, colorIndex: 1, sink: -0.02 });
 

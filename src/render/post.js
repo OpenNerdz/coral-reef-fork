@@ -115,7 +115,7 @@ export function createPost({ renderer, scene, camera, causticTexture, beamSteps 
   const glow = bloom(lit, 0.18, 0.5, 1.25);
   const mapped = renderOutput(lit.add(glow));
 
-  const saturation = uniform(1.04);
+  const saturation = uniform(1.07);
   const contrast = uniform(1.03);
   const graded = Fn(() => {
     const c = mapped.rgb.toVar();

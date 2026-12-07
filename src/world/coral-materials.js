@@ -116,11 +116,14 @@ function leather() {
     const s = shade();
     const fuzz = triplanarDetail(wp, normalWorldGeometry, float(4.5));
     let c = tint().mul(triplanarDetail(wp, normalWorldGeometry, float(1.1)).b.mul(0.45).add(0.78));
-    c = mix(c, mix(tint(), cream(), 0.7), smoothstep(0.55, 0.85, float(1).sub(fuzz.g)).mul(0.7));
+    c = mix(c, mix(tint(), cream(), 0.6), smoothstep(0.55, 0.85, float(1).sub(fuzz.g)).mul(0.4));
+    // broad darker folds and paler growth so a cap never reads as one flat disc
+    const broad = triplanarDetail(wp.add(vec3(2.3, 7.1, 4.4)), normalWorldGeometry, float(2.4)).b;
+    c = c.mul(mix(float(0.68), float(1.14), smoothstep(0.34, 0.68, broad)));
     c = mix(c, mix(tint(), cream(), 0.45), s.x);
     return c.mul(occlusion(s.y, 0.3));
   })();
-  m.normalNode = toViewNormal(detailNormal(wp, normalWorldGeometry, float(6), float(0.1), float(0.9)).mul(faceDirection));
+  m.normalNode = toViewNormal(detailNormal(wp, normalWorldGeometry, float(7), float(0.22), float(0.42)).mul(faceDirection));
   m.positionNode = Fn(() => {
     const s = shade();
     const phase = uniforms.time.mul(0.8).add(seed()).add(positionLocal.x.mul(2.4)).add(positionLocal.z.mul(1.9));

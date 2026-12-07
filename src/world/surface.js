@@ -110,8 +110,14 @@ export function createSurface() {
     const near = cameraPosition.add(I.mul(0.22));
     const below = near.y.lessThan(waveHeightNode(near.xz, t));
 
+    // from underneath, the smallest ripples break the window's rim and the mirror into glitter
+    const chop = texture(ripples, P.xz.div(0.62).add(vec2(t.mul(-0.07), t.mul(0.055)))).rg.mul(2).sub(1)
+      .mul(0.12).mul(float(1).sub(smoothstep(5, 24, dist)));
+    const sd = s.add(chop);
+    const nBelow = normalize(vec3(sd.x.negate(), 1, sd.y.negate()));
+
     // ---------- seen from below ----------
-    const nDown = n.negate();
+    const nDown = nBelow.negate();
     const cosI = max(dot(I.negate(), nDown), 0);
     const T = refract(I, nDown, float(1.333));
     const tir = float(1).sub(float(1.777).mul(float(1).sub(cosI.mul(cosI))));
@@ -120,18 +126,20 @@ export function createSurface() {
     const fres = select(tir.lessThanEqual(0), float(1), float(0.02).add(pow(float(1).sub(cosT), 5).mul(0.98)));
     const sky = skyColor(normalize(select(tir.lessThanEqual(0), vec3(0, 1, 0), T)));
     // the window is bright: the whole sky squeezed into a cone, tinted by the water it passes
-    const window = sky.mul(vec3(0.82, 1.02, 1.05));
+    const window = sky.mul(vec3(0.62, 0.84, 0.95));
 
     // the mirror: follow the reflected ray down to the floor
     const R = reflect(I, nDown);
     const run = float(-5.1).sub(P.y).div(min(R.y, -0.03));
     const hit = P.xz.add(R.xz.mul(run));
     const floor = texture(reefMap, mapUV(hit)).level(clamp(run.mul(0.12), 0, 6));
-    const lit = floor.rgb.mul(vec3(0.62, 0.92, 0.9)).mul(1.05);
-    const veil = float(1).sub(exp(run.mul(-0.075)));
+    const lit = floor.rgb.mul(vec3(0.34, 0.74, 0.86)).mul(0.7);
+    const veil = float(1).sub(exp(run.mul(-0.12)));
     const mirror = mix(lit, waterColor(vec3(R.x, R.y.negate().mul(0.35), R.z)), veil);
 
-    const under = mix(window, mirror, fres).toVar();
+    // facets tipped one way mirror bright sand, the other way open water: the waves show in the mirror
+    const band = clamp(dot(sd, vec2(0.62, 0.78)).mul(1.5), -0.3, 0.42);
+    const under = mix(window, mirror.mul(band.add(1)), fres).toVar();
     // glints: facets that happen to throw the sun straight at the eye
     const mu = max(dot(normalize(T), uniforms.sunDir), 0);
     const glint = pow(mu, 320).mul(14).add(pow(mu, 40).mul(0.5)).mul(float(1).sub(fres));
@@ -145,9 +153,11 @@ export function createSurface() {
     const V = I.negate();
     const nUp = n;
     const cosV = max(dot(V, nUp), 0.001);
-    const F = float(0.02).add(pow(float(1).sub(cosV), 5).mul(0.98));
+    // far off, the waves turn their faces to the eye: less mirror, and what they mirror is higher, bluer sky
+    const rough = smoothstep(18, 320, dist);
+    const F = min(float(0.02).add(pow(float(1).sub(cosV), 5).mul(0.98)), mix(float(1), float(0.42), rough));
     const refl = reflect(I, nUp).toVar();
-    const reflected = skyColor(normalize(vec3(refl.x, refl.y.abs(), refl.z)));
+    const reflected = skyColor(normalize(vec3(refl.x, refl.y.abs().add(rough.mul(0.16)), refl.z)));
 
     // the reef through the surface, wobbling with the ripples
     const wobble = s.mul(0.028).div(dist.mul(0.12).add(1));
@@ -164,14 +174,16 @@ export function createSurface() {
     const patches = texture(reefMap, mapUV(P.xz)).rgb;
     const reefShade = smoothstep(0.62, 0.3, dot(patches, vec3(0.33))).mul(smoothstep(9, 6, depthHere));
     const tinted = mix(lagoon, color('#157f86'), reefShade.mul(0.75));
-    const body = mix(tinted, color('#06439b'), smoothstep(8, 19, depthHere));
+    // past the reef flat the floor falls away and the sea turns navy
+    const offshore = max(smoothstep(8, 19, depthHere), smoothstep(110, 330, dist));
+    const body = mix(tinted, color('#06439b'), offshore);
     const clear = exp(through.mul(-0.07));
     const refracted = mix(body, seen, clear.mul(float(1).sub(smoothstep(9, 18, depthHere))).mul(float(1).sub(smoothstep(25, 90, dist))));
 
     const H = normalize(uniforms.sunDir.add(V));
     const sparkle = pow(max(dot(nUp, H), 0), 900).mul(60).add(pow(max(dot(nUp, H), 0), 120).mul(0.5));
     const over = mix(refracted, reflected, F).add(uniforms.sunDisc.mul(sparkle));
-    const aerial = float(1).sub(exp(dist.mul(-0.00075)));
+    const aerial = float(1).sub(exp(dist.mul(-0.00048)));
     const fromAbove = mix(over, color('#b9d6ee'), aerial);
 
     return vec4(select(below, fromBelow, fromAbove), 1);

@@ -54,11 +54,11 @@ export function createTurtle({ portrait = false } = {}) {
     for (const f of flippers) {
       if (f.isFront) {
         // gliding, the long blades hang swept back and low with their faces tipped forward
-        const flap = -0.2 + 0.66 * effort * c;
+        const flap = -0.08 + 0.56 * effort * c;
         const sweep = -0.38 + 0.34 * effort * c;
         f.pivot.rotation.y = f.side * sweep;
         f.pivot.rotation.x = -f.side * flap;
-        f.pivot.rotation.z = -0.5 * effort * s - 0.24;
+        f.pivot.rotation.z = -0.34 * effort * s - 0.34;
         f.mesh.userData.bend = 0.085 * effort * s - 0.055;
       } else {
         const wag = Math.sin(age * 1.1 + f.side) * 0.1 + 0.08 * effort * Math.sin(theta - 1.2);

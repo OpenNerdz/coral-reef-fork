@@ -3,7 +3,7 @@
 import * as THREE from 'three/webgpu';
 import {
   Fn, vec3, attribute, positionLocal, positionGeometry, normalView, positionViewDirection,
-  mix, smoothstep, sin, cos, dot, abs, float, pow,
+  mix, smoothstep, sin, cos, dot, abs, float, pow, atan,
 } from 'three/tsl';
 import { Mesher } from './mesher.js';
 import { rng, fbm3 } from '../core/noise.js';
@@ -16,8 +16,16 @@ function anemoneGeometry(seed, { tentacles = 420, radius = 0.34 } = {}) {
   const r = rng(seed);
   const m = new Mesher();
   // column: pushes up from the rock and flares into the disc (aShade.x < 0 marks it)
-  m.tube([V(0, -0.16, 0), V(0, -0.02, 0), V(0, 0.07, 0), V(0, 0.11, 0)], (i) => radius * [0.55, 0.5, 0.78, 0.9][i], 28,
-    () => [-1, 0.75], { cap: false, bump: 0.14, bumpScale: 14 });
+  m.tube([V(0, -0.16, 0), V(0, -0.02, 0), V(0, 0.07, 0), V(0, 0.11, 0)], (i) => radius * [0.86, 0.62, 0.72, 0.86][i], 64,
+    () => [-1, 0.75], { cap: false, bump: 0.2, bumpScale: 11 });
+  // deep irregular folds, so the column reads as muscle and not as a pot
+  for (let i = 0; i < m.position.length; i += 3) {
+    const x = m.position[i], y = m.position[i + 1], z = m.position[i + 2];
+    const a = Math.atan2(z, x);
+    const fold = 1 + 0.13 * Math.sin(a * 11 + y * 31 + seed) + 0.08 * Math.sin(a * 5 - y * 17);
+    m.position[i] = x * fold;
+    m.position[i + 2] = z * fold;
+  }
   m.blob(V(0, 0.095, 0), () => radius * 0.9, 24, 6, (d) => [d.y > 0.02 ? 0 : -1, 0.5], 0.0);
   // flatten that dome into the oral disc
   for (let i = 1; i < m.position.length; i += 3) if (m.position[i] > 0.095) m.position[i] = 0.095 + (m.position[i] - 0.095) * 0.22;
@@ -28,7 +36,8 @@ function anemoneGeometry(seed, { tentacles = 420, radius = 0.34 } = {}) {
     const a = i * golden;
     const base = V(Math.cos(a) * t * radius * 0.93, 0.1 + (1 - t * t) * radius * 0.2, Math.sin(a) * t * radius * 0.93);
     const out = V(Math.cos(a), 0, Math.sin(a)).multiplyScalar(t * t * 1.5);
-    let dir = V(out.x + r.range(-0.45, 0.45), 1, out.z + r.range(-0.45, 0.45)).normalize();
+    // the outer ring spills over the rim and hides most of the column
+    let dir = V(out.x + r.range(-0.45, 0.45), 1 - 1.5 * t ** 6, out.z + r.range(-0.45, 0.45)).normalize();
     const len = r.range(0.095, 0.165);
     const curl = V(r.range(-1, 1), r.range(-0.2, 0.7), r.range(-1, 1)).multiplyScalar(0.42);
     const pts = [base];
@@ -66,7 +75,10 @@ export function createAnemones() {
     const u = shade.x;
     const along = mix(body.mul(0.75), body, smoothstep(0.0, 0.55, u));
     const c = mix(along, tip, smoothstep(0.72, 0.93, u));
-    return mix(c, column, smoothstep(-0.2, -0.8, u)).mul(shade.y);
+    const around = atan(positionGeometry.z, positionGeometry.x);
+    const pleat = sin(around.mul(11).add(positionGeometry.y.mul(31))).mul(0.2).add(0.8);
+    const depth = smoothstep(-0.13, 0.1, positionGeometry.y).mul(0.6).add(0.4);
+    return mix(c, column.mul(pleat).mul(depth), smoothstep(-0.2, -0.8, u)).mul(shade.y);
   });
   material.colorNode = surface();
   // soft tissue: light bleeds through, most at the silhouette
