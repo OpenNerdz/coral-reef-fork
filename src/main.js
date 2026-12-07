@@ -37,6 +37,12 @@ function fail(error) {
 }
 
 async function main() {
+  if (FLAGS.hud && status) {
+    status.textContent = 'Loading the reef…';
+    status.hidden = false;
+    // let it paint before the long build (a hidden tab never gets a frame, hence the timeout too)
+    await new Promise((r) => { setTimeout(r, 150); requestAnimationFrame(() => requestAnimationFrame(r)); });
+  }
   const qualityName = pickQuality();
   const quality = QUALITY[qualityName];
   const renderer = await createRenderer();
@@ -176,6 +182,7 @@ async function main() {
   };
 
   await ready;
+  if (status) status.hidden = true;
   document.body.classList.add('ready');
   if (FLAGS.debug) console.log('[reef] ready', JSON.stringify({ ...window.__reef.stats(), ...reef.stats() }));
 }
