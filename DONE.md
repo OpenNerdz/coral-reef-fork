@@ -18,7 +18,24 @@ pnpm dev
 
 ## What was checked
 
-RESULTS
+On the RTX 4060 (production build, real frame rate):
+
+| | 1920x1080 | 2560x1440 |
+|---|---|---|
+| first view, swimming | 115-126 fps | 82-90 fps |
+| above water | 96 fps | 66 fps |
+
+- **world-check** against 27 real photos: no "Must fix". Remaining notes are on the two views that are mostly
+  water and sky. It averages all photos together; against their own photos, looking up at the surface is flatter
+  (contrast 0.11 vs 0.16) and the view above water is a little brighter and flatter (0.61 vs 0.55 brightness,
+  0.13 vs 0.17 contrast).
+- **Slop list** gone through on all seven cameras and on the clip.
+- **Play-through**: swim, rise, breach, float, dive, sea floor.
+- **Phone emulation** (portrait and landscape, real touch events): stick, look drag and up button work.
+- `?hud=0` leaves nothing on screen but the world. No console or network errors.
+
+Proof images, local only because they contain the reference photos or are large:
+`.world-check/proof/contact-sheet.png`, `hero-vs-reference.jpg`, `turtle-slow-motion.png`.
 
 ## What still differs from the reference photos
 
@@ -26,7 +43,8 @@ RESULTS
   (a whale shark, divers) and from glitter that is denser and sharper than ours.
 - **Round corals up close** (boulder, brain) read smoother than real colonies; they lack polyp-scale relief.
 - **Bare rock very close up** looks painted rather than encrusted.
-- **The turtle** is smooth-skinned up close, and its flippers have no claws or raised scales.
+- **The turtle** next to a real one has a smaller head, a smooth neck without folds, and flat painted scales.
+- **Above water** the light is cleaner and the sea calmer than in the photos.
 
 ## What I'd improve next
 

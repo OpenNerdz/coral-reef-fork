@@ -3,7 +3,7 @@
 import * as THREE from 'three/webgpu';
 import {
   Fn, float, vec2, vec3, color, attribute, uv, texture, fract, positionWorld, positionLocal, normalWorldGeometry,
-  mix, smoothstep, sin, cos, normalize, abs, pow, dot, faceDirection,
+  mix, smoothstep, sin, cos, normalize, abs, pow, dot, faceDirection, max, sign, normalWorld, cameraPosition,
 } from 'three/tsl';
 import { uniforms } from '../render/optics.js';
 import { detailTexture, triplanarDetail, detailNormal, toViewNormal } from '../render/surface-detail.js';
@@ -138,14 +138,17 @@ function fan() {
   const lace = texture(fanLace(), uv());
   m.colorNode = Fn(() => {
     const s = shade();
-    return mix(tint(), mix(tint(), cream(), 0.45), smoothstep(0.7, 1.0, s.x)).mul(occlusion(s.y, 0.35)).mul(lace.r.mul(lace.r).mul(0.9).add(0.36));
+    return mix(tint(), mix(tint(), cream(), 0.45), smoothstep(0.7, 1.0, s.x)).mul(occlusion(s.y, 0.35)).mul(lace.r.mul(lace.r).mul(0.84).add(0.44));
   })();
   // mip levels average the lace thin; boost so distant fans keep their body
   m.opacityNode = lace.a.mul(1.55).min(1);
   m.alphaTest = 0.1;
   m.alphaToCoverage = true;
-  // thin enough that sunlight comes through from behind
-  m.emissiveNode = tint().mul(lace.r).mul(0.09);
+  // thin enough that sunlight comes through from behind: without it a backlit fan is a black cut-out
+  // 0 when the sun and the eye are on the same side of the blade, whichever way its normal points
+  const toEye = normalize(cameraPosition.sub(positionWorld));
+  const behind = max(sign(dot(normalWorld, toEye)).mul(dot(normalWorld, uniforms.sunDirWater)).negate(), 0);
+  m.emissiveNode = tint().mul(lace.r.mul(0.6).add(0.4)).mul(behind.mul(0.34).add(0.1));
   m.positionNode = Fn(() => {
     const s = shade();
     const surge = sin(uniforms.time.mul(1.05).add(seed()).add(positionLocal.x.mul(0.35)));

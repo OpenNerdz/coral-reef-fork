@@ -51,23 +51,36 @@ function carapacePainting() {
         // streaks fan out from the rear corner of each scute
         const ax = x - (best[0] - 0.12), az = z - best[1] * 1.02;
         const ang = Math.atan2(az, ax);
-        const streak = noise2(ang * 7.5 + best[0] * 13, best[1] * 7 + Math.hypot(ax, az) * 2.2) + noise2(ang * 19, best[0] * 31) * 0.55;
+        const streak = noise2(ang * 7.5 + best[0] * 13, best[1] * 7 + Math.hypot(ax, az) * 2.2) + noise2(ang * 19, best[0] * 31) * 0.2;
         let c = mix3(dark, mid, Math.max(0, Math.min(1, 0.5 + streak * 1.3)));
-        c = mix3(c, amber, Math.max(0, Math.min(1, (streak - 0.2) * 1.8)));
+        c = mix3(c, amber, Math.max(0, Math.min(1, (streak - 0.2) * 1.8)) * 0.62);
         c = mix3(c, mid, Math.max(0, Math.min(1, 0.3 + fbm2(x * 7 + 3, z * 7, 3) * 1.4)) * 0.45);
         c = mix3(c, olive, Math.max(0, Math.min(1, fbm2(x * 3 + 7, z * 3, 3) * 1.7)));
-        const grain = 1 + noise2(x * 90, z * 90) * 0.16 + noise2(x * 24, z * 24) * 0.12;
+        // an old shell is never clean: algae in blotches, a dusting of pale sediment
+        c = mix3(c, [66, 62, 36], Math.max(0, Math.min(1, (fbm2(x * 5.3 + 11, z * 5.3 - 4, 4) - 0.02) * 2.8)) * 0.78);
+        c = mix3(c, [146, 128, 90], Math.max(0, Math.min(1, (fbm2(x * 10 - 7, z * 10 + 2, 4) - 0.12) * 2.4)) * 0.42);
+        const grain = 1 + noise2(x * 90, z * 90) * 0.2 + noise2(x * 24, z * 24) * 0.16;
         const seam = Math.max(0, 1 - (d2 - d1) / 0.022);
-        c = mix3([c[0] * grain, c[1] * grain, c[2] * grain], [46, 38, 24], seam * 0.9);
+        c = mix3([c[0] * grain, c[1] * grain, c[2] * grain], [46, 38, 24], seam * 0.72);
         // fine pale edge beside each seam
         const lip = Math.max(0, 1 - Math.abs((d2 - d1) - 0.032) / 0.012);
-        c = mix3(c, [150, 128, 84], lip * 0.28);
+        c = mix3(c, [150, 128, 84], lip * 0.14);
         const k = (j * w + i) * 4;
         image.data[k] = c[0]; image.data[k + 1] = c[1]; image.data[k + 2] = c[2]; image.data[k + 3] = 255;
       }
     }
     g.putImageData(image, 0, 0);
     // scratches and barnacle freckles
+    g.lineCap = 'round';
+    for (let i = 0; i < 90; i++) {
+      const x = r() * w, y = r() * h, a = r() * 6.28, len = 8 + r() * 46;
+      g.strokeStyle = r() < 0.7 ? 'rgba(214,196,150,0.16)' : 'rgba(30,22,10,0.22)';
+      g.lineWidth = 0.8 + r() * 1.4;
+      g.beginPath();
+      g.moveTo(x, y);
+      g.quadraticCurveTo(x + Math.cos(a) * len * 0.5 + (r() - 0.5) * 9, y + Math.sin(a) * len * 0.5 + (r() - 0.5) * 9, x + Math.cos(a) * len, y + Math.sin(a) * len);
+      g.stroke();
+    }
     for (let i = 0; i < 260; i++) {
       g.fillStyle = r() < 0.6 ? 'rgba(220,200,150,0.18)' : 'rgba(30,20,10,0.25)';
       g.beginPath();
@@ -249,7 +262,7 @@ function loft(sections, segments = 28) {
  * Mirrored for the other side by the mesh scale. aSpan = 0 root .. 1 tip.
  */
 function flipperGeometry({ length, lead, trail, thickness }) {
-  const spanSteps = 26, chordSteps = 10;
+  const spanSteps = 40, chordSteps = 12;
   const position = [], uvs = [], span = [], index = [];
   for (const face of [1, -1]) {
     const base = position.length / 3;
@@ -281,14 +294,21 @@ function flipperGeometry({ length, lead, trail, thickness }) {
   return build(position, uvs, index, ['aSpan', span, 1]);
 }
 
-const lerpTable = (table) => (s) => {
-  for (let i = 1; i < table.length; i++) {
-    if (s > table[i][0]) continue;
-    const [a, va] = table[i - 1], [b, vb] = table[i];
-    const u = (s - a) / (b - a);
-    return va + (vb - va) * u;
-  }
-  return table[table.length - 1][1];
+/** A smooth curve (cubic Hermite) through [s, value] points: straight segments show as corners up close. */
+const curveThrough = (table) => {
+  const slope = table.map((_, i) => {
+    const [a, va] = table[Math.max(0, i - 1)], [b, vb] = table[Math.min(table.length - 1, i + 1)];
+    return (vb - va) / (b - a);
+  });
+  return (s) => {
+    for (let i = 1; i < table.length; i++) {
+      if (s > table[i][0]) continue;
+      const [a, va] = table[i - 1], [b, vb] = table[i];
+      const h = b - a, u = (s - a) / h, u2 = u * u, u3 = u2 * u;
+      return va * (2 * u3 - 3 * u2 + 1) + slope[i - 1] * h * (u3 - 2 * u2 + u) + vb * (3 * u2 - 2 * u3) + slope[i] * h * (u3 - u2);
+    }
+    return table[table.length - 1][1];
+  };
 };
 
 // ---------------------------------------------------------------- materials
@@ -307,7 +327,7 @@ export function createTurtleModel() {
   const root = new THREE.Group();
   root.name = 'turtle';
 
-  const shellMat = skin(carapacePainting(), { roughness: 0.55, glow: 0.1 });
+  const shellMat = skin(carapacePainting(), { roughness: 0.72, glow: 0.1 });
   const rimMat = skin(scalePainting(512, 64, [26, 1], { border: [196, 170, 116], dark: [112, 86, 48], warm: [158, 120, 66], seed: 21 }), { glow: 0.1 });
   const bellyMat = skin(plastronPainting(), { glow: 0.12 });
   const headMat = skin(scalePainting(512, 384, [13, 16], { paleBelow: true, seed: 5 }), { glow: 0.12 });
@@ -359,14 +379,14 @@ export function createTurtleModel() {
 
   const front = flipperGeometry({
     length: 0.62,
-    lead: lerpTable([[0, 0.092], [0.18, 0.14], [0.42, 0.136], [0.66, 0.062], [0.84, -0.048], [1, -0.2]]),
-    trail: lerpTable([[0, -0.11], [0.18, -0.11], [0.42, -0.142], [0.66, -0.2], [0.84, -0.245], [1, -0.244]]),
+    lead: curveThrough([[0, 0.045], [0.07, 0.1], [0.18, 0.14], [0.42, 0.136], [0.66, 0.062], [0.84, -0.048], [1, -0.2]]),
+    trail: curveThrough([[0, -0.05], [0.07, -0.088], [0.18, -0.11], [0.42, -0.142], [0.66, -0.2], [0.84, -0.245], [1, -0.244]]),
     thickness: 0.032,
   });
   const rear = flipperGeometry({
     length: 0.27,
-    lead: lerpTable([[0, 0.05], [0.4, 0.055], [0.75, 0.025], [1, -0.05]]),
-    trail: lerpTable([[0, -0.055], [0.4, -0.09], [0.75, -0.11], [1, -0.085]]),
+    lead: curveThrough([[0, 0.05], [0.4, 0.055], [0.75, 0.025], [1, -0.05]]),
+    trail: curveThrough([[0, -0.055], [0.4, -0.09], [0.75, -0.11], [1, -0.085]]),
     thickness: 0.017,
   });
 
@@ -384,6 +404,10 @@ export function createTurtleModel() {
     const mirror = new THREE.Group();
     mirror.scale.z = side;
     pivot.add(mirror);
+    // a rounded shoulder, so the root of the blade never shows as a cut edge
+    const shoulder = add(mirror, new THREE.SphereGeometry(1, 18, 12), headMat);
+    shoulder.scale.set(isFront ? 0.07 : 0.05, isFront ? 0.036 : 0.022, isFront ? 0.08 : 0.055);
+    shoulder.position.set(0, 0, 0.02);
     const mesh = add(mirror, geometry, flipperMat);
     flippers.push({ pivot, mesh, side, isFront });
   };
