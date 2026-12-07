@@ -78,6 +78,17 @@ export const BOMMIES = [
   { x: -19, z: 10, r: 4.6, h: 2.1, kind: 'garden' },
   { x: 8.5, z: 11, r: 4.4, h: 1.9, kind: 'staghorn' },
   { x: -6, z: 19, r: 4.2, h: 1.7, kind: 'garden' },
+  // small mounds beside the long sandy reaches, so there is always colour close ahead
+  { x: 1.1, z: -25.4, r: 1.8, h: 1.15, kind: 'garden' },
+  { x: 10.4, z: -36.2, r: 2.6, h: 1.7, kind: 'fans' },
+  { x: -4.6, z: -34.6, r: 2.2, h: 1.25, kind: 'table' },
+  { x: -6.8, z: -45.4, r: 2.8, h: 1.8, kind: 'fans' },
+  { x: -15.8, z: -41.6, r: 2.4, h: 1.5, kind: 'garden' },
+  { x: -17.4, z: -30.6, r: 2.0, h: 1.2, kind: 'staghorn' },
+  { x: -21.2, z: -11.6, r: 2.3, h: 1.45, kind: 'garden' },
+  { x: -27.4, z: -8.4, r: 3.0, h: 2.0, kind: 'fans' },
+  { x: -18.2, z: 3.4, r: 1.9, h: 1.15, kind: 'table' },
+  { x: -13.8, z: 10.2, r: 2.5, h: 1.5, kind: 'garden' },
   // further out, seen through the haze
   { x: 20, z: -6, r: 5.5, h: 2.3, kind: 'garden' },
   { x: 22, z: -46, r: 6.5, h: 2.8, kind: 'staghorn' },
