@@ -12,10 +12,81 @@
   #reef { display: block; width: 100vw; height: 100vh; height: 100dvh; touch-action: none; }
   #status { position: fixed; inset: 0; display: grid; place-items: center; text-align: center; padding: 24px; margin: 0; }
   #status[hidden] { display: none; }
+
+  .hud { position: fixed; inset: 0; pointer-events: none; user-select: none; -webkit-user-select: none; opacity: 0; transition: opacity .8s; }
+  body.ready .hud { opacity: 1; }
+  .hint { position: absolute; left: 50%; bottom: calc(26px + env(safe-area-inset-bottom)); transform: translateX(-50%); display: grid; gap: 4px;
+          justify-items: center; text-align: center; width: max-content; max-width: calc(100vw - 44px); text-shadow: 0 1px 8px rgba(0, 38, 66, .6); transition: opacity .9s;
+          padding: 9px 20px 10px; border-radius: 16px; background: rgba(3, 44, 68, .46); backdrop-filter: blur(5px); -webkit-backdrop-filter: blur(5px); }
+  .hint b { font-size: 19px; font-weight: 600; letter-spacing: .01em; }
+  .hint span { font-size: 13px; opacity: .92; }
+  .hint.gone { opacity: 0; }
+  .round { pointer-events: auto; width: 44px; height: 44px; border-radius: 50%; border: 1px solid rgba(255, 255, 255, .45); background: rgba(4, 52, 78, .28);
+           color: #fff; display: grid; place-items: center; cursor: pointer; padding: 0; touch-action: none; backdrop-filter: blur(4px); -webkit-backdrop-filter: blur(4px); }
+  .round:hover, .round.held { background: rgba(4, 52, 78, .52); }
+  .round:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
+  .round svg { width: 22px; height: 22px; fill: currentColor; }
+  .round svg .s { fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+  .sound { position: absolute; top: calc(14px + env(safe-area-inset-top)); right: calc(14px + env(safe-area-inset-right)); }
+  .pad { position: absolute; right: calc(18px + env(safe-area-inset-right)); bottom: calc(86px + env(safe-area-inset-bottom)); display: grid; gap: 14px; }
+  .pad .round { width: 60px; height: 60px; }
+  .pad svg { width: 28px; height: 28px; }
+  @media (orientation: portrait) { .pad { bottom: calc(132px + env(safe-area-inset-bottom)); } }
+  .stick { position: absolute; left: 0; top: 0; width: 0; height: 0; opacity: 0; transition: opacity .15s; }
+  .stick.on { opacity: 1; }
+  .stick::before, .stick i { content: ""; position: absolute; border-radius: 50%; }
+  .stick::before { width: 112px; height: 112px; left: -56px; top: -56px; border: 1.5px solid rgba(255, 255, 255, .55); background: rgba(4, 52, 78, .16); }
+  .stick i { width: 48px; height: 48px; left: -24px; top: -24px; background: rgba(255, 255, 255, .6); }
 </style>
 </head>
 <body>
 <p id="status" hidden></p>
 <script type="module" src="./src/main.js"></script>
+<!-- star-toast: asks once, after 2 minutes of play, for a GitHub star -->
+<script>
+(function () {
+  var REPO = "https://github.com/StarKnightt/coral-reef";
+  var KEY = "starToast:coral-reef";
+  try {
+    var q = new URLSearchParams(location.search);
+    if (q.get("hud") === "0" || q.has("record") || q.has("nostar")) return;
+    if (localStorage.getItem(KEY)) return;
+  } catch (e) {}
+  var waitStart = Date.now();
+  function ready() {
+    return !document.pointerLockElement && !document.fullscreenElement && document.visibilityState === "visible";
+  }
+  function show() {
+    try { localStorage.setItem(KEY, "1"); } catch (e) {}
+    var el = document.createElement("div");
+    el.setAttribute("role", "status");
+    el.style.cssText = "position:fixed;right:16px;bottom:16px;z-index:2147483647;display:flex;align-items:center;gap:10px;" +
+      "padding:10px 12px 10px 14px;border-radius:12px;background:rgba(20,20,24,.82);color:#fff;" +
+      "font:500 13px/1.3 system-ui,-apple-system,Segoe UI,sans-serif;box-shadow:0 6px 24px rgba(0,0,0,.25);" +
+      "backdrop-filter:blur(6px);-webkit-backdrop-filter:blur(6px);opacity:0;transform:translateY(10px);transition:opacity .4s,transform .4s;";
+    var txt = document.createElement("span");
+    txt.textContent = "enjoying it? a ⭐ on github helps a lot";
+    var a = document.createElement("a");
+    a.href = REPO; a.target = "_blank"; a.rel = "noopener";
+    a.textContent = "star";
+    a.style.cssText = "color:#111;background:#ffd84d;padding:4px 10px;border-radius:8px;text-decoration:none;font-weight:600;";
+    var x = document.createElement("button");
+    x.setAttribute("aria-label", "close");
+    x.textContent = "×";
+    x.style.cssText = "background:none;border:0;color:#bbb;font-size:18px;line-height:1;cursor:pointer;padding:0 2px;";
+    function hide() { el.style.opacity = "0"; el.style.transform = "translateY(10px)"; setTimeout(function () { el.remove(); }, 450); }
+    x.onclick = hide; a.onclick = function () { setTimeout(hide, 300); };
+    el.appendChild(txt); el.appendChild(a); el.appendChild(x);
+    document.body.appendChild(el);
+    requestAnimationFrame(function () { el.style.opacity = "1"; el.style.transform = "none"; });
+    setTimeout(hide, 15000);
+  }
+  var t = setInterval(function () {
+    if (Date.now() - waitStart < 120000) return;
+    if (!ready()) return;
+    clearInterval(t); show();
+  }, 3000);
+})();
+</script>
 </body>
 </html>

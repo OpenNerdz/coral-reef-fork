@@ -20,6 +20,8 @@ import { waveHeight } from './world/waves.js';
 import { CAMERAS } from './world/cameras.js';
 import { createSwimmer } from './play/swimmer.js';
 import { createBreach } from './play/breach.js';
+import { createLiveAudio } from './audio/live.js';
+import { createHud } from './ui/hud.js';
 
 const status = document.getElementById('status');
 
@@ -67,7 +69,7 @@ async function main() {
   scene.add(schools.group);
   systems.push(schools);
 
-  const turtle = createTurtle();
+  const turtle = createTurtle({ portrait: innerWidth < innerHeight });
   scene.add(turtle.root);
   systems.push(turtle);
 
@@ -96,6 +98,8 @@ async function main() {
 
   const swimmer = createSwimmer({ camera, element: canvas, colonies: reef.placed });
   const breach = createBreach({ swimmer, particles, post, renderer, camera, world });
+  const audio = createLiveAudio({ swimmer, camera, fishes });
+  if (FLAGS.hud) createHud({ swimmer, audio });
 
   let baseFov = 62;
   const resize = () => {
@@ -119,6 +123,7 @@ async function main() {
     swimmer.update(dt, world.time, baseFov);
     for (const s of systems) s.update(dt, world.time, camera);
     breach.update(dt, world.time);
+    audio.update(dt, world.time);
     lights.update(camera);
     // sunbeams only exist seen from under the water
     const eyeDepth = waveHeight(camera.position.x, camera.position.z, world.time) - camera.position.y;

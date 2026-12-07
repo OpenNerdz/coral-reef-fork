@@ -11,7 +11,7 @@ export const GREET = { position: new THREE.Vector3(0.98, -3.12, 6.15), heading: 
 const wrap = (a) => Math.atan2(Math.sin(a), Math.cos(a));
 const damp = (current, target, rate, dt) => current + (target - current) * (1 - Math.exp(-rate * dt));
 
-export function createTurtle() {
+export function createTurtle({ portrait = false } = {}) {
   const model = createTurtleModel();
   const { root, body, neck, head, flippers } = model;
   root.rotation.order = 'YZX';
@@ -19,6 +19,7 @@ export function createTurtle() {
   root.rotation.set(GREET.roll, Math.atan2(-GREET.heading.z, GREET.heading.x), 0.02);
 
   const position = root.position.copy(GREET.position);
+  if (portrait) position.x -= 0.5; // keep the greeting inside a narrow frame
   let yaw = Math.atan2(-GREET.heading.z, GREET.heading.x);
   let pitch = 0.02;
   let roll = GREET.roll;
