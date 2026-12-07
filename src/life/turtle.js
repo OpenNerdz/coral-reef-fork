@@ -77,6 +77,35 @@ export function createTurtle({ portrait = false } = {}) {
     position,
     get speed() { return speed; },
     get stroke() { return { phase, effort }; },
+    get heading() { return yaw; },
+    /** End the greeting now and set off along the route (the recorder). */
+    go() {
+      if (following) return;
+      following = true;
+      let best = 1e9;
+      for (let i = 0; i < samples; i++) {
+        const d = route[i].distanceToSquared(position);
+        if (d < best) { best = d; u = i / samples; }
+      }
+      u += 2.5 / routeLength;
+    },
+    /** Start the turtle somewhere along its route (the recorder). `at` is a point near the path. */
+    place(at) {
+      let best = 1e9;
+      for (let i = 0; i < samples; i++) {
+        const d = route[i].distanceToSquared(at);
+        if (d < best) { best = d; u = i / samples; }
+      }
+      pointAt(u, position);
+      pointAt(u + 2 / routeLength, target);
+      yaw = Math.atan2(-(target.z - position.z), target.x - position.x);
+      pitch = 0;
+      roll = 0;
+      speed = 0.55;
+      following = true;
+      breathClock = 70;
+      breathing = 0;
+    },
     update(dt, time, camera) {
       age += dt;
       if (!havePlayer) { lastPlayer.copy(camera.position); havePlayer = true; }

@@ -41,9 +41,9 @@ const FLOCKS = [
     anchor: (t) => [-29.4 + Math.sin(t * 0.09) * 0.8, -2.55 + Math.sin(t * 0.15) * 0.25, -30.6 + Math.cos(t * 0.11) * 1.1] },
   { name: 'chromis', species: 'chromis', count: 150, size: 0.075, spread: 1.5, speed: [0.1, 0.55], near: 0.45, gap: 0.14, orbit: 0.12, wander: 0.5, flee: [1.6, 10],
     anchor: (t) => [-6.6 + Math.sin(t * 0.1) * 0.9, -2.9 + Math.sin(t * 0.2) * 0.2, -8.2 + Math.cos(t * 0.12) * 0.9] },
-  { name: 'snappers', species: 'snapper', count: 190, size: 0.24, spread: 2.1, speed: [0.35, 1.5], near: 0.95, gap: 0.36, orbit: 0.5, wander: 0.18, flee: [2.6, 14],
+  { name: 'snappers', species: 'snapper', count: 190, size: 0.24, spread: 2.1, speed: [0.35, 1.5], near: 0.95, gap: 0.36, orbit: 0.5, wander: 0.18, flee: [1.8, 12],
     anchor: (t) => [3.4 + Math.sin(t * 0.055) * 3.4, -3.8 + Math.sin(t * 0.09) * 0.35, -24 + Math.cos(t * 0.055) * 4.5] },
-  { name: 'fusiliers', species: 'fusilier', count: 240, size: 0.26, spread: 2.8, speed: [0.8, 2.3], near: 1.2, gap: 0.42, orbit: 0.35, wander: 0.15, flee: [2.8, 14],
+  { name: 'fusiliers', species: 'fusilier', count: 240, size: 0.26, spread: 2.8, speed: [0.8, 2.3], near: 1.2, gap: 0.42, orbit: 0.35, wander: 0.15, flee: [2.0, 12],
     anchor: (t) => [-24 + Math.sin(t * 0.085) * 7, -2.9 + Math.sin(t * 0.12) * 0.6, -26 + Math.cos(t * 0.085) * 13] },
   { name: 'sergeants', species: 'sergeant', count: 46, size: 0.13, spread: 2.4, speed: [0.12, 0.7], near: 0.8, gap: 0.3, orbit: 0.12, wander: 0.5, flee: [1.8, 8],
     anchor: (t) => [-9.5 + Math.sin(t * 0.07) * 1.5, -2.1, -2.4 + Math.cos(t * 0.09) * 1.5] },
@@ -158,7 +158,7 @@ export function createSchools({ renderer, scale = 1 }) {
     const identity = new THREE.Matrix4();
     for (let i = 0; i < N; i++) mesh.setMatrixAt(i, identity);
     group.add(mesh);
-    return { def, compute: flock, anchor, mesh };
+    return { def, compute: flock, anchor, mesh, positions };
   });
 
   return {

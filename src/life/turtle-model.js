@@ -137,6 +137,37 @@ const shellOutline = (a) => {
   return [x * teeth, z * teeth];
 };
 
+/** Underside: pale paired plates meeting on a midline, with darker seams and a little staining. */
+function plastronPainting() {
+  return canvasTexture(512, 384, (g, w, h) => {
+    const r = rng(17);
+    g.fillStyle = '#d3bd84';
+    g.fillRect(0, 0, w, h);
+    for (let i = 0; i < 900; i++) {
+      g.fillStyle = r() < 0.5 ? `rgba(150,118,66,${0.04 + r() * 0.1})` : `rgba(240,228,180,${0.05 + r() * 0.12})`;
+      g.beginPath();
+      g.ellipse(r() * w, r() * h, 3 + r() * 22, 2 + r() * 14, r() * 3, 0, Math.PI * 2);
+      g.fill();
+    }
+    g.strokeStyle = 'rgba(104,80,46,0.75)';
+    g.lineCap = 'round';
+    const seam = (points, width) => {
+      g.lineWidth = width;
+      g.beginPath();
+      points.forEach(([x, y], i) => (i ? g.lineTo(x * w, y * h) : g.moveTo(x * w, y * h)));
+      g.stroke();
+    };
+    seam([[0.06, 0.5], [0.3, 0.495], [0.55, 0.508], [0.8, 0.497], [0.95, 0.5]], 4);
+    for (const x of [0.19, 0.33, 0.48, 0.63, 0.77]) {
+      for (const side of [-1, 1]) {
+        seam([[x + 0.012 * side, 0.5], [x - 0.012, 0.5 + side * 0.15], [x - 0.035, 0.5 + side * 0.3]], 3);
+      }
+    }
+    // where the plates meet the bridge to the shell above
+    for (const side of [-1, 1]) seam([[0.14, 0.5 + side * 0.2], [0.34, 0.5 + side * 0.31], [0.62, 0.5 + side * 0.31], [0.84, 0.5 + side * 0.19]], 3.5);
+  });
+}
+
 function shellGeometry(top) {
   const rings = 20, segments = 64;
   const position = [], uvs = [], index = [];
@@ -229,7 +260,10 @@ function flipperGeometry({ length, lead, trail, thickness }) {
         const u = i / chordSteps;
         const x = front + (back - front) * u;
         const foil = Math.sqrt(Math.max(0, u)) * Math.pow(1 - u, 0.9) * 2.1;
-        const y = face * thickness * foil * (1 - s * 0.72);
+        // a cambered, twisted blade: a flat one vanishes to a stick when it turns edge-on
+        const camber = thickness * 1.1 * Math.sin(Math.PI * u) * (1 - s * 0.45);
+        const twist = (x - (front + back) / 2) * Math.sin(0.62 * s - 0.12);
+        const y = face * thickness * foil * (1 - s * 0.72) + camber + twist;
         position.push(x, y, s * length);
         uvs.push(s, face > 0 ? u * 0.5 : 1 - u * 0.5);
         span.push(s);
@@ -275,7 +309,7 @@ export function createTurtleModel() {
 
   const shellMat = skin(carapacePainting(), { roughness: 0.55, glow: 0.1 });
   const rimMat = skin(scalePainting(512, 64, [26, 1], { border: [196, 170, 116], dark: [112, 86, 48], warm: [158, 120, 66], seed: 21 }), { glow: 0.1 });
-  const bellyMat = skin(scalePainting(256, 256, [5, 5], { border: [176, 150, 96], dark: [214, 196, 140], warm: [232, 214, 158], seed: 11 }), { glow: 0.14 });
+  const bellyMat = skin(plastronPainting(), { glow: 0.12 });
   const headMat = skin(scalePainting(512, 384, [13, 16], { paleBelow: true, seed: 5 }), { glow: 0.12 });
   const flipperMat = skin(scalePainting(768, 384, [17, 12], { seed: 8 }), { glow: 0.12 });
 

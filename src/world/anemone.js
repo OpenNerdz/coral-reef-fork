@@ -55,7 +55,7 @@ function anemoneGeometry(seed, { tentacles = 420, radius = 0.34 } = {}) {
 
 const SPOTS = [
   // x, z, scale, body, tip, column
-  { x: -1.9, z: 5.05, s: 1.3, body: '#9c7434', tip: '#e6d29c', col: '#8c4a8f', lift: 0.02 },
+  { x: -1.9, z: 5.05, s: 1.3, body: '#9c7434', tip: '#e6d29c', col: '#a25ca6', lift: 0.02 },
   { x: 11.4, z: -18.2, s: 1.55, body: '#847c3a', tip: '#dcd694', col: '#b04a58', lift: 0.0 },
   { x: -19.2, z: -19.2, s: 0.9, body: '#8fa860', tip: '#d9efae', col: '#5c6aa8', lift: 0.0 },
   { x: -28.6, z: -29.0, s: 1.1, body: '#c79a62', tip: '#e5a9d8', col: '#7a3d7c', lift: 0.0 },
@@ -77,7 +77,7 @@ export function createAnemones() {
     const c = mix(along, tip, smoothstep(0.72, 0.93, u));
     const around = atan(positionGeometry.z, positionGeometry.x);
     const pleat = sin(around.mul(11).add(positionGeometry.y.mul(31))).mul(0.2).add(0.8);
-    const depth = smoothstep(-0.13, 0.1, positionGeometry.y).mul(0.6).add(0.4);
+    const depth = smoothstep(-0.13, 0.1, positionGeometry.y).mul(0.45).add(0.55);
     return mix(c, column.mul(pleat).mul(depth), smoothstep(-0.2, -0.8, u)).mul(shade.y);
   });
   material.colorNode = surface();

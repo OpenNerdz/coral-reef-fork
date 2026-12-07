@@ -45,7 +45,7 @@ const step = (seconds) => page.evaluate(async ({ seconds, follow }) => {
   for (let i = 0; i < n; i++) reef.advance(1 / 60);
   if (follow === 'turtle') {
     // stand off the turtle's quarter, a little above, and look at it
-    const t = reef.turtle.group.position, h = reef.turtle.group.rotation.y;
+    const t = reef.turtle.root.position, h = reef.turtle.heading;
     reef.setView([t.x - Math.cos(h) * 1.5 + Math.sin(h) * 0.2, t.y + 0.45, t.z + Math.sin(h) * 1.5 + Math.cos(h) * 0.2], [t.x, t.y, t.z]);
   }
   if (follow && follow !== 'turtle') {
@@ -57,8 +57,11 @@ const step = (seconds) => page.evaluate(async ({ seconds, follow }) => {
     reef.setView([v.x + d * 0.8, v.y + d * 0.45, v.z + d * 0.75], [v.x, v.y, v.z]);
     v.x += (p.x - v.x) * 0.5; v.y += (p.y - v.y) * 0.5; v.z += (p.z - v.z) * 0.5;
   }
+  // three draws the scene once per animation frame, so draw the final state in a fresh one
+  const nextFrame = () => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+  await nextFrame();
   reef.advance(0);
-  await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+  await nextFrame();
 }, { seconds, follow });
 
 await step(skip);

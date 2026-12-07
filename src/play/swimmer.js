@@ -9,6 +9,8 @@ import { clamp, mix } from '../core/noise.js';
 const CENTRE = { x: -6, z: -14 };
 const UP = new THREE.Vector3(0, 1, 0);
 const FLOAT_EYE = 0.34;
+// any lower while floating and the lens slices the water, showing a flat disc under the camera
+const CLEAR = 0.15;
 const damp = (a, b, rate, dt) => a + (b - a) * (1 - Math.exp(-rate * dt));
 
 /** Tops of the corals as a height grid, so you glide over them instead of through them. */
@@ -77,6 +79,28 @@ export function createSwimmer({ camera, element, colonies }) {
     apply(0);
     emit('teleport', { under: state === 'under' });
   }
+
+  /** Move a held camera along a scripted shot, frame by frame (the recorder). */
+  function drive(from, to, bank = 0) {
+    position.set(...from);
+    camera.position.copy(position);
+    lookFrom(from, to);
+    roll = bank;
+    held = true;
+    state = from[1] > 0.05 ? 'float' : 'under';
+    apply(0);
+  }
+
+  /** Give a driven camera back to the swimming physics, keeping its momentum. */
+  function handover(momentum) {
+    velocity.set(...momentum);
+    state = 'under';
+    stateAge = 10;
+    levelling = 0;
+    held = false;
+  }
+
+  let script = null;
 
   function apply() {
     euler.set(pitch, yaw, roll);
@@ -175,6 +199,7 @@ export function createSwimmer({ camera, element, colonies }) {
     input.rise = clamp(key('Space', 'KeyE') - key('KeyC', 'KeyQ') + (buttons.up ? 1 : 0) - (buttons.down ? 1 : 0), -1, 1);
     input.turn = key('ArrowRight') - key('ArrowLeft');
     input.boost = !!key('ShiftLeft', 'ShiftRight') || Math.hypot(stick.x, stick.y) > 0.98;
+    if (script) Object.assign(input, script);
   }
 
   function setState(next) {
@@ -235,7 +260,7 @@ export function createSwimmer({ camera, element, colonies }) {
           setState('air');
           emit('breach', { at: position, speed: velocity.y });
         } else {
-          position.y = wy + 0.07;
+          position.y = wy + CLEAR;
           setState('float');
           emit('surface', { at: position, speed: velocity.y });
         }
@@ -245,12 +270,17 @@ export function createSwimmer({ camera, element, colonies }) {
         velocity.y -= 0.9 * dt;
       }
     } else if (state === 'air') {
-      if (position.y < wy + FLOAT_EYE * 0.5 && velocity.y < 0) {
+      if (position.y < wy + FLOAT_EYE * 0.75 && velocity.y < 0) {
         emit('splashdown', { at: position, speed: -velocity.y });
         velocity.y *= 0.28;
         if (input.rise < -0.1) setState('under');
         else setState('float');
       }
+    }
+
+    if (state === 'float' && position.y < wy + CLEAR) {
+      position.y = wy + CLEAR;
+      velocity.y = Math.max(0, velocity.y);
     }
 
     // ---------- the edges of the world ----------
@@ -295,6 +325,10 @@ export function createSwimmer({ camera, element, colonies }) {
     get held() { return held; },
     on(listener) { listeners.push(listener); },
     setPose,
+    drive,
+    handover,
+    /** Scripted input (the recorder); null gives the controls back. */
+    set script(next) { script = next; },
     release,
     /** Scripted steering for the recorder and tests. */
     steer(nextYaw, nextPitch) {

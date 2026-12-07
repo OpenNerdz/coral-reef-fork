@@ -8,3 +8,6 @@ stills/
 frames/
 .claude/
 *.log
+# local launchers
+start.ps1
+resume.ps1

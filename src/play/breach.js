@@ -39,8 +39,8 @@ export function createBreach({ swimmer, particles, post, renderer, camera, world
     } else if (type === 'breath') {
       camera.getWorldDirection(ahead);
       at.copy(camera.position).addScaledVector(ahead, 0.5);
-      at.y -= 0.34;
-      particles.bubbles(at, 16, { spread: 0.1, size: [0.005, 0.022], life: [3, 5] });
+      at.y -= 0.4;
+      particles.bubbles(at, 18, { spread: 0.08, size: [0.0025, 0.01], life: [2.5, 4.5] });
     }
   });
 

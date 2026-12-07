@@ -54,7 +54,8 @@ async function main() {
   const lights = createLights(scene, { shadowSize: quality.shadow });
 
   const systems = [];
-  const world = { time: 8, timeScale: 1, frozen: false };
+  // the recorder steps the world itself, so a recording starts from the same moment every time
+  const world = { time: 8, timeScale: 1, frozen: FLAGS.record };
 
   scene.add(createTerrain({ segments: qualityName === 'low' ? 300 : 440 }));
 
