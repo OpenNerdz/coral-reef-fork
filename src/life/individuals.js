@@ -58,12 +58,13 @@ export function createIndividuals({ anemoneHomes, colonies }) {
           const near = ctx.camera.position.distanceTo(home.position);
           f.timer -= dt;
           if (near < 1.15) {
-            // duck among the tentacles and peek out
+            // defend the doorstep: dash about just over the tentacles, on your side, and stare
             if (f.timer <= 0) {
-              f.timer = r.range(0.5, 1.3);
-              f.target.copy(home.position).add(V(r.range(-0.1, 0.1), r.range(-0.06, 0.05), r.range(-0.1, 0.1)));
+              f.timer = r.range(0.4, 1.1);
+              const out = V().copy(ctx.camera.position).sub(home.position).setY(0).setLength(home.radius * (i ? 0.25 : 0.6));
+              f.target.copy(home.position).add(out).add(V(r.range(-0.1, 0.1), r() < 0.22 ? -0.03 : r.range(0.04, 0.15), r.range(-0.1, 0.1)));
             }
-            f.face = ctx.camera.position;
+            f.face = f.mesh.position.distanceTo(f.target) < 0.09 ? ctx.camera.position : null;
             f.speedScale = 1.4;
           } else {
             if (f.timer <= 0) {

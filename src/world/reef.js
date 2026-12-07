@@ -22,7 +22,7 @@ const SPECIES = {
   leather: { variants: 2, material: 'leather', foot: 0.36, reach: 0.55, far: 55, tilt: 0.4,
     colors: ['#c0a45c', '#d0ac6c', '#98a068', '#d0a478', '#b48490'] },
   fan: { variants: 3, material: 'fan', foot: 0.28, reach: 1.1, far: 60, tilt: 0.2,
-    colors: ['#ee9426', '#f4b436', '#e0522c', '#bb3d70', '#e8c647', '#9453a8', '#f07c24'] },
+    colors: ['#d89040', '#dcac4c', '#b45c46', '#a45074', '#ccb460', '#86609c', '#cc8044'] },
   tubes: { variants: 3, material: 'sponge', foot: 0.2, reach: 0.6, far: 48, tilt: 0.5,
     colors: ['#9064b8', '#da9e34', '#d06c38', '#5c7cc0', '#c4506c', '#8856a8'] },
   crust: { variants: 4, material: 'knobby', foot: 0.2, reach: 0.28, far: 34, tilt: 1.0,

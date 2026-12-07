@@ -55,8 +55,8 @@ function anemoneGeometry(seed, { tentacles = 420, radius = 0.34 } = {}) {
 
 const SPOTS = [
   // x, z, scale, body, tip, column
-  { x: -1.9, z: 5.05, s: 1.3, body: '#c3964e', tip: '#f4e8c4', col: '#8c4a8f', lift: 0.02 },
-  { x: 11.4, z: -18.2, s: 1.55, body: '#a9a15a', tip: '#efeab8', col: '#b04a58', lift: 0.0 },
+  { x: -1.9, z: 5.05, s: 1.3, body: '#9c7434', tip: '#e6d29c', col: '#8c4a8f', lift: 0.02 },
+  { x: 11.4, z: -18.2, s: 1.55, body: '#847c3a', tip: '#dcd694', col: '#b04a58', lift: 0.0 },
   { x: -19.2, z: -19.2, s: 0.9, body: '#8fa860', tip: '#d9efae', col: '#5c6aa8', lift: 0.0 },
   { x: -28.6, z: -29.0, s: 1.1, body: '#c79a62', tip: '#e5a9d8', col: '#7a3d7c', lift: 0.0 },
   { x: -12.4, z: -2.4, s: 0.75, body: '#b7a47c', tip: '#c89ae0', col: '#46788a', lift: 0.0 },
@@ -83,7 +83,7 @@ export function createAnemones() {
   material.colorNode = surface();
   // soft tissue: light bleeds through, most at the silhouette
   const rim = pow(float(1).sub(abs(dot(normalView, positionViewDirection))), 2);
-  material.emissiveNode = surface().mul(rim.mul(0.22).add(0.07));
+  material.emissiveNode = surface().mul(rim.mul(0.16).add(0.035));
 
   material.positionNode = Fn(() => {
     const u = shade.x.max(0);

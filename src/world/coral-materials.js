@@ -145,7 +145,7 @@ function fan() {
   m.alphaTest = 0.1;
   m.alphaToCoverage = true;
   // thin enough that sunlight comes through from behind
-  m.emissiveNode = tint().mul(lace.r).mul(0.16);
+  m.emissiveNode = tint().mul(lace.r).mul(0.09);
   m.positionNode = Fn(() => {
     const s = shade();
     const surge = sin(uniforms.time.mul(1.05).add(seed()).add(positionLocal.x.mul(0.35)));
