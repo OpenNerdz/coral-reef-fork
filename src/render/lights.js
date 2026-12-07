@@ -18,6 +18,9 @@ export function createLights(scene, { shadowSize = 2048 } = {}) {
   sun.shadow.bias = -0.0004;
   sun.shadow.normalBias = 0.025;
   sun.shadow.radius = 2.5;
+  // the reef stands still: the shadow map is redrawn every other frame, and at once when its box moves
+  sun.shadow.autoUpdate = false;
+  sun.shadow.needsUpdate = true;
   scene.add(sun, sun.target);
 
   const underSky = new THREE.Color('#b4dcf2');
@@ -29,6 +32,8 @@ export function createLights(scene, { shadowSize = 2048 } = {}) {
 
   const forward = new THREE.Vector3(), dir = new THREE.Vector3();
   const texel = (box * 2) / shadowSize;
+  const lastTarget = new THREE.Vector3(1e9, 0, 0);
+  let frame = 0;
   return {
     sun,
     fill,
@@ -46,6 +51,8 @@ export function createLights(scene, { shadowSize = 2048 } = {}) {
       sun.target.position.set(Math.round(tx / snap) * snap, -5, Math.round(tz / snap) * snap);
       sun.position.copy(sun.target.position).addScaledVector(dir, 55);
       sun.target.updateMatrixWorld();
+      if (++frame % 2 === 0 || !lastTarget.equals(sun.target.position)) sun.shadow.needsUpdate = true;
+      lastTarget.copy(sun.target.position);
       fill.color.copy(underSky).lerp(airSky, air);
       fill.groundColor.copy(underGround).lerp(airGround, air);
       fill.intensity = 1.35 + (1.1 - 1.35) * air;
