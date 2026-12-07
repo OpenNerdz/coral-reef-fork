@@ -1,0 +1,10 @@
+node_modules/
+dist/
+refs/
+.world-check/
+media/*.mp4
+media/*.wav
+stills/
+frames/
+.claude/
+*.log
