@@ -112,7 +112,7 @@ export function createSurface() {
 
     // from underneath, the smallest ripples break the window's rim and the mirror into glitter
     const chop = texture(ripples, P.xz.div(0.62).add(vec2(t.mul(-0.07), t.mul(0.055)))).rg.mul(2).sub(1)
-      .mul(0.12).mul(float(1).sub(smoothstep(5, 24, dist)));
+      .mul(0.1).mul(float(1).sub(smoothstep(4, 15, dist)));
     const sd = s.add(chop);
     const nBelow = normalize(vec3(sd.x.negate(), 1, sd.y.negate()));
 
@@ -138,7 +138,7 @@ export function createSurface() {
     const mirror = mix(lit, waterColor(vec3(R.x, R.y.negate().mul(0.35), R.z)), veil);
 
     // facets tipped one way mirror bright sand, the other way open water: the waves show in the mirror
-    const band = clamp(dot(sd, vec2(0.62, 0.78)).mul(1.5), -0.3, 0.42);
+    const band = clamp(dot(sd, vec2(0.62, 0.78)).mul(1.15), -0.24, 0.34).mul(float(1).sub(smoothstep(7, 22, dist).mul(0.85)));
     const under = mix(window, mirror.mul(band.add(1)), fres).toVar();
     // glints: facets that happen to throw the sun straight at the eye
     const mu = max(dot(normalize(T), uniforms.sunDir), 0);
