@@ -120,7 +120,7 @@ export function createSurface() {
     const fres = select(tir.lessThanEqual(0), float(1), float(0.02).add(pow(float(1).sub(cosT), 5).mul(0.98)));
     const sky = skyColor(normalize(select(tir.lessThanEqual(0), vec3(0, 1, 0), T)));
     // the window is bright: the whole sky squeezed into a cone, tinted by the water it passes
-    const window = sky.mul(vec3(0.62, 0.84, 0.95));
+    const window = sky.mul(vec3(0.8, 0.9, 0.96));
 
     // the mirror: follow the reflected ray down to the floor
     const R = reflect(I, nDown);
@@ -133,7 +133,7 @@ export function createSurface() {
 
     // facets tipped one way mirror bright sand, the other way open water: the waves show in the mirror
     const band = clamp(dot(sd, vec2(0.62, 0.78)).mul(1.15), -0.24, 0.34).mul(float(1).sub(smoothstep(7, 22, dist).mul(0.85)));
-    const under = mix(window, mirror.mul(band.add(1)), fres).toVar();
+    const under = mix(window, mirror.mul(band.add(0.82)), fres).toVar();
     // glints: facets that happen to throw the sun straight at the eye
     const mu = max(dot(normalize(T), uniforms.sunDir), 0);
     const glint = pow(mu, 320).mul(14).add(pow(mu, 40).mul(0.5)).mul(float(1).sub(fres));
