@@ -2,12 +2,14 @@
 // sheeting off the lens, and the eye adjusting to the brighter world above.
 import * as THREE from 'three/webgpu';
 import { waveHeight } from '../world/waves.js';
+import { seabed } from '../world/layout.js';
 
 export function createBreach({ swimmer, particles, post, renderer, camera, world }) {
   const at = new THREE.Vector3(), ahead = new THREE.Vector3();
   let wet = 10;        // seconds since the lens came out of the water
   let wetness = 0;     // how much water it carried
   let glare = 0;
+  const forward = new THREE.Vector3();
   let submerged = true;
 
   const surfacePoint = (distance, spread = 0) => {
@@ -70,7 +72,11 @@ export function createBreach({ swimmer, particles, post, renderer, camera, world
       glare *= Math.exp(-dt * 2.4);
       post.wetTime.value = wet;
       post.wetness.value = wetness * Math.max(0, 1 - Math.max(0, wet - 1.4) / 1.4);
-      renderer.toneMappingExposure = 1 + glare * 0.3;
+      // meter like a camera: peering down at sunlit sand from close up, stop down so it keeps its grain
+      const p = camera.position;
+      const down = THREE.MathUtils.smoothstep(-camera.getWorldDirection(forward).y, 0.35, 0.95);
+      const close = 1 - THREE.MathUtils.smoothstep(p.y - seabed(p.x, p.z), 0.8, 2.6);
+      renderer.toneMappingExposure = 1 + glare * 0.3 - down * close * 0.26;
     },
   };
 }

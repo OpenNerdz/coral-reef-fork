@@ -85,13 +85,16 @@ export function createTerrain({ segments = 440 } = {}) {
     const big = texture(detail, wp.xz.mul(0.037)).b;
     const mid = texture(detail, wp.xz.mul(0.31)).b;
     const grain = texture(detail, wp.xz.mul(0.9)).a;
-    let c = mix(color('#d9cfb4'), color('#eee8d6'), smoothstep(0.3, 0.75, big));
+    let c = mix(color('#d6ccb0'), color('#e6dfca'), smoothstep(0.3, 0.75, big));
     c = mix(c, color('#c3bfa3'), smoothstep(0.55, 0.85, mid).mul(0.45));
     c = c.mul(grain.mul(0.22).add(0.9));
+    // individual grains, which only resolve when your mask is right over them (mips average them away)
+    c = c.mul(texture(detail, wp.xz.mul(5.7)).a.mul(0.34).add(0.83));
+    c = c.mul(mix(float(1), float(0.72), smoothstep(0.76, 0.92, float(1).sub(texture(detail, wp.xz.mul(4.3).add(0.61)).g))));
     // shell fragments and coral rubble
     const flecks = texture(detail, wp.xz.mul(1.7));
     const pale = smoothstep(0.78, 0.9, float(1).sub(flecks.g));
-    c = mix(c, color('#fbf7ea'), pale.mul(smoothstep(0.45, 0.6, flecks.b)));
+    c = mix(c, color('#f2ecdc'), pale.mul(smoothstep(0.45, 0.6, flecks.b)));
     // rubble gathers in drifts; two mismatched cell sizes keep it from reading as a pattern
     const drift = smoothstep(0.56, 0.74, texture(detail, wp.xz.mul(0.173).add(0.19)).b);
     const turned = vec2(wp.x.mul(0.8).sub(wp.z.mul(0.6)), wp.x.mul(0.6).add(wp.z.mul(0.8)));
@@ -116,6 +119,8 @@ export function createTerrain({ segments = 440 } = {}) {
     // polyp dimples and speckle
     c = c.mul(mix(float(0.72), float(1.14), smoothstep(0.12, 0.7, fine.g)));
     c = c.mul(fine.a.mul(0.35).add(0.83));
+    const close = triplanarDetail(wp, n3, float(6.5));
+    c = c.mul(mix(float(0.78), float(1.16), smoothstep(0.14, 0.68, close.g))).mul(close.a.mul(0.3).add(0.85));
     // sand settles on flat tops
     const settle = smoothstep(0.9, 0.99, n3.y).mul(smoothstep(0.5, 0.64, b.a));
     return mix(c, color('#cfc6a8'), settle.mul(0.55));
@@ -134,13 +139,15 @@ export function createTerrain({ segments = 440 } = {}) {
     // rock: knobs and pits at two scales
     let rockNormal = detailNormal(wp, n0, float(0.5), float(0.85), float(0));
     rockNormal = detailNormal(wp, rockNormal, float(1.45), float(0.25), float(0.45));
+    rockNormal = detailNormal(wp, rockNormal, float(6.5), float(0.2), float(0.55));
     // sand: gentle current ripples, wandering, plus small hummocks
     const wander = texture(detail, wp.xz.mul(0.08)).b.mul(14);
     const phase = wp.x.mul(0.62).add(wp.z.mul(0.78)).mul(24).add(wander);
     const patch = smoothstep(0.35, 0.6, texture(detail, wp.xz.mul(0.045).add(0.5)).b);
     const slope = cos(phase).mul(0.11).mul(patch);
     const rippled = normalize(n0.sub(vec3(slope.mul(0.62), 0, slope.mul(0.78))));
-    const sandNormal = detailNormal(wp, rippled, float(0.8), float(0.2), float(0));
+    const hummocks = detailNormal(wp, rippled, float(0.8), float(0.2), float(0));
+    const sandNormal = detailNormal(wp, hummocks, float(5.7), float(0.14), float(0.1));
     return toViewNormal(normalize(mix(sandNormal, rockNormal, rock)));
   })();
 

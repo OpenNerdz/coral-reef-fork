@@ -268,7 +268,8 @@ export function createReef({ lodNear = 11, lodMid = 26, density = 1 } = {}) {
     projScreen.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
     frustum.setFromProjectionMatrix(projScreen, camera.coordinateSystem);
     const cx = camera.position.x, cy = camera.position.y, cz = camera.position.z;
-    // under the surface looking from above, only the shallow tops show: treat the camera as further away
+    // from above, the reef is seen through a wobbling surface: coarser colonies are indistinguishable
+    const lift = cy > 0 ? 12 : 0;
     for (const batch of batches) {
       const { items, meshes, counts, signature } = batch;
       counts.fill(0);
@@ -285,7 +286,7 @@ export function createReef({ lodNear = 11, lodMid = 26, density = 1 } = {}) {
         sphere.radius = it.radius + (d < 20 ? 3.5 : 1);
         if (!frustum.intersectsSphere(sphere)) continue;
         const size = smooth(0.15, 0.9, it.radius);
-        const lod = Math.min(top, d < lodNear * (0.6 + 0.6 * size) ? 0 : d < lodMid * (0.7 + 0.5 * size) ? 1 : 2);
+        const lod = Math.min(top, d + lift < lodNear * (0.6 + 0.6 * size) ? 0 : d + lift < lodMid * (0.7 + 0.5 * size) ? 1 : 2);
         const mesh = meshes[lod];
         const k = counts[lod]++;
         mesh.instanceMatrix.array.set(it.matrix, k * 16);

@@ -116,6 +116,15 @@ async function main() {
 
   swimmer.setPose(CAMERAS.hero.position, CAMERAS.hero.target);
 
+  // build the surfacing shader now, while the loading note is still up, not at the moment you break through
+  surface.update(0, world.time, camera);
+  for (const material of surface.materials) {
+    surface.mesh.material = material;
+    uniforms.time.value = world.time;
+    caustics.render(renderer, world.time);
+    post.render();
+  }
+
   const tick = (dt) => {
     world.time += dt;
     uniforms.time.value = world.time;

@@ -74,15 +74,9 @@ export function createSurface() {
   const offset = uniform(new THREE.Vector2());
   const t = uniforms.time;
 
-  const material = new THREE.MeshBasicNodeMaterial();
-  material.side = THREE.DoubleSide;
-  material.transparent = true; // drawn after the reef so it can look through itself
-  material.depthWrite = true;
-  material.fog = false;
-
   const worldXZ = positionLocal.xz.add(offset);
   const calm = float(1).sub(smoothstep(60, 220, length(positionLocal.xz)));
-  material.positionNode = vec3(positionLocal.x, waveHeightNode(worldXZ, t).mul(calm), positionLocal.z);
+  const displaced = vec3(positionLocal.x, waveHeightNode(worldXZ, t).mul(calm), positionLocal.z);
 
   // Slopes: the swell plus three layers of wind ripples moving their own ways.
   const slopes = Fn(([p, dist]) => {
@@ -100,7 +94,7 @@ export function createSurface() {
 
   const mapUV = (xz) => xz.sub(vec2(MAP.x0, MAP.z0)).div(MAP.size);
 
-  material.colorNode = Fn(() => {
+  const surfaceColor = (bothSides) => Fn(() => {
     const P = positionWorld;
     const toP = P.sub(cameraPosition);
     const dist = length(toP);
@@ -149,6 +143,9 @@ export function createSurface() {
     const haze = float(1).sub(exp(dist.mul(uniforms.haze).negate()));
     const fromBelow = mix(under.mul(transmit), waterColor(I), haze);
 
+    // deep under, the view from above can never be asked for: skip it, and the framebuffer copy it needs
+    if (!bothSides) return vec4(fromBelow, 1);
+
     // ---------- seen from above ----------
     const V = I.negate();
     const nUp = n;
@@ -189,7 +186,19 @@ export function createSurface() {
     return vec4(select(below, fromBelow, fromAbove), 1);
   })();
 
-  const mesh = new THREE.Mesh(polarGrid(), material);
+  const make = (bothSides) => {
+    const m = new THREE.MeshBasicNodeMaterial();
+    m.side = THREE.DoubleSide;
+    m.transparent = bothSides; // drawn after the reef so it can look through itself
+    m.depthWrite = true;
+    m.fog = false;
+    m.positionNode = displaced;
+    m.colorNode = surfaceColor(bothSides);
+    return m;
+  };
+  const full = make(true), deep = make(false);
+
+  const mesh = new THREE.Mesh(polarGrid(), full);
   mesh.name = 'surface';
   mesh.frustumCulled = false;
   mesh.renderOrder = 5;
@@ -197,9 +206,12 @@ export function createSurface() {
   return {
     mesh,
     reefMap,
+    materials: [full, deep],
     update(dt, time, camera) {
       offset.value.set(camera.position.x, camera.position.z);
       mesh.position.set(camera.position.x, 0, camera.position.z);
+      // swap well below any wave trough, so the two never disagree on screen
+      mesh.material = camera.position.y < -0.9 ? deep : full;
     },
   };
 }
