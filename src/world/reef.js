@@ -237,12 +237,11 @@ export function createReef({ lodNear = 11, lodMid = 26, density = 1 } = {}) {
       const meshes = v.geometries.map((geometry, lod) => {
         const tint = new THREE.InstancedBufferAttribute(new Float32Array(n * 3), 3);
         const phase = new THREE.InstancedBufferAttribute(new Float32Array(n), 1);
-        tint.setUsage(THREE.DynamicDrawUsage);
-        phase.setUsage(THREE.DynamicDrawUsage);
         geometry.setAttribute('aTint', tint);
         geometry.setAttribute('aSeed', phase);
         const mesh = new THREE.InstancedMesh(geometry, material, n);
-        mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+        // Not DynamicDrawUsage: three's WebGPU renderer re-uploads every dynamic attribute in full on every
+        // frame, which was most of the frame. Static buffers go up only when cull() marks them changed.
         mesh.frustumCulled = false;
         mesh.castShadow = lod < 2 && s.name !== 'rubble' && s.name !== 'crust' && s.name !== 'fan';
         mesh.receiveShadow = true;

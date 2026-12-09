@@ -131,6 +131,28 @@ The schools flock in compute shaders. They keep their distance, match their neig
 patch of reef, keep off the floor and the surface, and split around a swimmer before closing up. Fish
 bodies come from a few profile curves, and each species is painted in code.
 
+### Fish that react
+
+Every animal reads the same few facts each frame (`src/life/senses.js`): where you are, how fast and in
+which direction you are swimming, how long you have kept still, where the turtle is, and anything that
+has just hit the surface.
+
+- **How you come matters.** A drifting swimmer is let close; a sprint is seen from further off, and
+  fish in its path step sideways out of the lane instead of running ahead of it.
+- **Keep still and they come to you.** Sergeants, chromis and anthias gather at arm's length and a tang
+  will circle for a look. Kick off and they scatter. A fish you have chased stays jumpy for a while.
+- **Fright is catching.** Alarm passes from neighbour to neighbour, so the far side of a school turns
+  before it could have seen you. Frightened schools bunch and line up; anthias and chromis drop into
+  the coral.
+- **Splashes are felt below.** Breaching, landing and diving send a shock outward at 10 m/s.
+- **Each species has its own answer.** Tangs and butterflyfish bolt with a snap turn and a bent body;
+  parrotfish stop chewing and leave; small clownfish dive into the anemone and peek out again while
+  the big one rushes you.
+- Schools and single fish make room for the turtle, single fish keep off each other and ride over
+  the coral, and the pickers come to the crumbs of a parrotfish's bite.
+
+`node scripts/react.mjs` checks all of this by measurement.
+
 ### Sound without samples
 
 Ocean, bubbles, splashes, swim strokes, parrotfish crunching, terns and a slow piece of music in D are
@@ -202,6 +224,9 @@ renderer. They were written for Windows. Install their browser once with
 | `node scripts/check.mjs` | world-check against reference photos in `refs/` (not in the repository; needs the world-taste skill) |
 | `node scripts/play.mjs` | Plays with real key presses: up, breach, float, dive, the reef |
 | `node scripts/perf.mjs` | Frame timing while swimming and above water |
+| `node scripts/react.mjs` | Plays fixed scenes and measures whether the fish reacted (`pnpm test`); `--shots` saves stills |
+| `node scripts/profile.mjs` | CPU time per system, then the frame rate with one part of the picture off at a time |
+| `node scripts/cpuprofile.mjs` | Which functions the main thread spends a frame in |
 | `node scripts/strip.mjs` | A strip of frames at fixed steps, for judging motion |
 | `node scripts/record.mjs` | Renders the film. Needs ffmpeg with NVENC on the PATH |
 

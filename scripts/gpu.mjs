@@ -3,9 +3,18 @@ import { chromium } from 'playwright';
 
 const SOFTWARE = /swiftshader|llvmpipe|software|basic render|warp/i;
 
+// Windows goes through D3D11; Linux needs Vulkan switched on by hand for WebGPU. macOS works as it comes.
+const PLATFORM_ARGS = {
+  win32: ['--use-angle=d3d11', '--use-gl=angle'],
+  linux: ['--use-angle=vulkan', '--enable-features=Vulkan'],
+}[process.platform] ?? [];
+
+// REEF_UNCAPPED=1 lets frames run faster than the display, so perf.mjs measures the real cost of a frame
+const UNCAPPED = process.env.REEF_UNCAPPED ? ['--disable-gpu-vsync', '--disable-frame-rate-limit'] : [];
+
 export const GPU_ARGS = [
-  '--use-angle=d3d11',
-  '--use-gl=angle',
+  ...PLATFORM_ARGS,
+  ...UNCAPPED,
   '--enable-gpu',
   '--enable-gpu-rasterization',
   '--ignore-gpu-blocklist',
