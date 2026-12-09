@@ -10,6 +10,7 @@ export const FLAGS = {
   debug: q.has('debug'),
   quality: q.get('q'), // 'low' | 'high' overrides the automatic choice
   show: q.get('show'),
+  gpuTime: q.has('gputime'), // time every pass on the GPU itself (scripts/gputime.mjs)
 };
 
 export const IS_TOUCH = matchMedia('(pointer: coarse)').matches || q.has('touch');
@@ -18,6 +19,9 @@ export const IS_TOUCH = matchMedia('(pointer: coarse)').matches || q.has('touch'
 export const SUN_DIR = new THREE.Vector3(0.44, 0.87, 0.2).normalize();
 
 export const WATER_LEVEL = 0;
+
+/** Objects on this layer are drawn into the sun's shadow map and nowhere else. */
+export const SHADOW_LAYER = 1;
 
 /** Phones and weak GPUs get smaller shadows, fewer beam steps and particles. Never a lower resolution than 1x. */
 export function pickQuality() {

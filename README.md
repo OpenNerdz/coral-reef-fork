@@ -92,6 +92,8 @@ cloud of bubbles down with you. The sound changes with it.
 - **Schools:** about 1,100 anthias, chromis, snappers, fusiliers and sergeant majors.
 - **Single fish:** clownfish that guard their anemone and duck into it, blue tangs and powder-blue
   tangs on their rounds, butterflyfish in pairs and parrotfish that crunch coral.
+- **A blacktip reef shark** on a three-minute beat along the drop-off and back over the reef. It never
+  catches anything, and it keeps well clear of you.
 - **The turtle:** greets you in the first view, leads along the loop, waits if you fall behind, keeps
   pace beside you and goes up now and then to breathe.
 - **Above water:** a lagoon, a palm island with water villas on a jetty, a dhoni at anchor, terns, far
@@ -148,6 +150,8 @@ has just hit the surface.
 - **Each species has its own answer.** Tangs and butterflyfish bolt with a snap turn and a bent body;
   parrotfish stop chewing and leave; small clownfish dive into the anemone and peek out again while
   the big one rushes you.
+- **The shark clears the water ahead of it.** Schools see it from further off than they see you and
+  open around it; tangs, butterflyfish and parrotfish get out of its way.
 - Schools and single fish make room for the turtle, single fish keep off each other and ride over
   the coral, and the pickers come to the crumbs of a parrotfish's bite.
 
@@ -177,6 +181,24 @@ steps.
 
 At 1080p the 99th percentile is inside the 16.7 ms that 60 fps allows. At 1440p it is about 20 ms, so
 the slowest frames miss it. These are four 20 second windows, not a tour of the whole reef.
+
+Later work, measured the same way on a Radeon RX 9070 XT under Linux (so not comparable with the table
+above, only with itself): 171 fps in the first view before, 372 fps after; 174 to 445 fps swimming; 219
+to 329 fps above water. Where it came from:
+
+- Coral instance buffers were marked dynamic, and this three.js uploads every dynamic buffer in full
+  every frame. They now upload only when the set of visible colonies changes.
+- The detail textures were filtered at 8x anisotropy. Most reads of them are triplanar, and the two
+  sides a surface is not facing, which count for almost nothing, are the ones that take the most
+  samples. That was about half of the GPU's frame. They are now read at 2x, except the broad patterns of
+  the open sand, where it shows.
+- The sea floor works out sand or rock per pixel, not both.
+- The nearest corals cast their shadows through their middle level of detail.
+- Start-up went from 5.0 s to 3.7 s, new island included: faster noise, no repeated terrain lookups, and a turtle shell
+  painted without allocating.
+
+`node scripts/gputime.mjs` shows what the GPU itself spends on each pass, from timestamp queries. It is
+the only one of these numbers that neither the display nor the browser gets in the way of.
 
 There are two quality levels. Touch devices get the lower one: smaller shadows, fewer particles and
 fish, a thinner reef and fewer pixels. High-DPI screens are trimmed toward 2560×1440 worth of pixels
@@ -226,7 +248,10 @@ renderer. They were written for Windows. Install their browser once with
 | `node scripts/perf.mjs` | Frame timing while swimming and above water |
 | `node scripts/react.mjs` | Plays fixed scenes and measures whether the fish reacted (`pnpm test`); `--shots` saves stills |
 | `node scripts/profile.mjs` | CPU time per system, then the frame rate with one part of the picture off at a time |
-| `node scripts/cpuprofile.mjs` | Which functions the main thread spends a frame in |
+| `node scripts/cpuprofile.mjs` | Which functions the main thread spends a frame in; `--load` profiles start-up |
+| `node scripts/gputime.mjs` | GPU time per pass from timestamp queries; `--eval` to switch parts off first |
+| `node scripts/portraits.mjs` | Every fish species side-on, for judging models and skins |
+| `node scripts/refs.mjs` | Fetches reference photos from Wikimedia Commons into `refs/` |
 | `node scripts/strip.mjs` | A strip of frames at fixed steps, for judging motion |
 | `node scripts/record.mjs` | Renders the film. Needs ffmpeg with NVENC on the PATH |
 

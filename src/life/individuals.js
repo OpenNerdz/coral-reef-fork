@@ -25,6 +25,8 @@ const wrap = (a) => Math.atan2(Math.sin(a), Math.cos(a));
 //   curious  the chance, each time it picks somewhere to go, that it goes to look at a still swimmer
 //   nerve    how quickly a fright wears off (per second)
 const TEMPER = {
+  // a blacktip is wary of swimmers and keeps its distance
+  shark: { bolt: 2.4, dart: 1.9, curious: 0, nerve: 0.05 },
   bluetang: { bolt: 1.0, dart: 3.0, curious: 0.55, nerve: 0.07 },
   powderblue: { bolt: 1.1, dart: 3.0, curious: 0.3, nerve: 0.06 },
   butterfly: { bolt: 1.45, dart: 2.8, curious: 0, nerve: 0.04 },
@@ -311,6 +313,28 @@ export function createIndividuals({ anemoneHomes, colonies, senses = null, coral
   parrot([-18.5, -22], 3.2, 0.4);
   parrot([4.4, 0.4], 3.2, 0.44);
 
+  // ---------- the reef shark ----------
+  // One blacktip on a long beat: out along the drop-off, in over the fan wall and the sand channel, and
+  // back out. Everything it passes gets out of its way.
+  const BEAT = [[-38, -5.0, 8], [-42, -6.5, -12], [-38, -5.5, -34], [-24, -3.2, -44], [-10, -3.0, -36], [-4, -3.2, -18], [-12, -3.0, -2], [-26, -3.4, 8]]
+    .map(([x, y, z]) => V(x, y, z));
+  const shark = spawn('shark', 1.55, BEAT[0].clone(), {
+    maxSpeed: 0.95, accel: 0.5, turn: 0.85,
+    think(f, dt) {
+      const s = f.state;
+      s.leg ??= 1;
+      f.target.copy(BEAT[s.leg]);
+      // an easy cruise, with a lazy rise and fall
+      f.target.y += Math.sin(ctx.time * 0.21) * 0.35;
+      // never into the reef: well clear of whatever is underneath it now
+      const p = f.mesh.position;
+      f.target.y = Math.max(f.target.y, (coralTop ? coralTop(p.x, p.z) : seabed(p.x, p.z)) + 1.3);
+      f.speedScale = 1;
+      if (Math.hypot(f.mesh.position.x - f.target.x, f.mesh.position.z - f.target.z) < 2.2) s.leg = (s.leg + 1) % BEAT.length;
+    },
+  });
+  shark.mesh.castShadow = true;
+
   // ---------- reactions ----------
   const away = V(), aside = V();
 
@@ -359,6 +383,15 @@ export function createIndividuals({ anemoneHomes, colonies, senses = null, coral
         if (felt < 0.12) continue;
         f.lastShock = s.id;
         if (f.temper.bolt > 0) bolt(f, s.at, null, clamp(felt * 1.6, 0.4, 1), 0.35);
+        else f.scare?.(f, 1);
+      }
+    }
+
+    // the shark coming: out of its way, well before it arrives
+    if (f !== shark && senses?.predator.present && f.fleeing < 0.25) {
+      const d = p.distanceTo(senses.predator.position);
+      if (d < 2.6 + f.size) {
+        if (f.temper.bolt > 0) bolt(f, senses.predator.position, senses.predator.course, 0.8, 0.2);
         else f.scare?.(f, 1);
       }
     }
@@ -476,6 +509,7 @@ export function createIndividuals({ anemoneHomes, colonies, senses = null, coral
   return {
     group,
     fishes,
+    shark,
     /** cb(position) on every parrotfish bite. */
     onBite(cb) { listeners.push(cb); },
     update(dt, time, camera) {
@@ -487,12 +521,18 @@ export function createIndividuals({ anemoneHomes, colonies, senses = null, coral
       for (const f of fishes) {
         const far = f.mesh.position.distanceToSquared(camera.position) > 45 * 45;
         f.mesh.visible = !far;
-        if (far) continue;
+        // the shark keeps to its beat whether or not anyone is there to see it
+        if (far && f !== shark) continue;
         if (!react(f, dt, ctx)) f.think(f, dt, ctx);
         // helpers above write into shared scratch vectors, so nothing may hold on to one across fish
       }
       crowd(dt, ctx.player);
-      for (const f of fishes) if (f.mesh.visible) move(f, dt);
+      for (const f of fishes) if (f.mesh.visible || f === shark) move(f, dt);
+      if (senses) {
+        senses.predator.position.copy(shark.mesh.position);
+        senses.predator.course.copy(shark.velocity).normalize();
+        senses.predator.present = true;
+      }
     },
   };
 }

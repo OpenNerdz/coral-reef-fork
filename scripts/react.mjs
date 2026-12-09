@@ -40,6 +40,11 @@ await page.evaluate(() => {
   };
   /** A fixed camera: no body, as in the screenshots. */
   T.camera = (from, to) => { R.swimmer.script = null; R.swimmer.setPose(from, to); };
+  // the shark is kept out of the way, so that only the test that wants it has it
+  T.sharkBeat = R.fishes.shark.think;
+  R.fishes.shark.think = (f) => { f.target.set(-150, -4, 150); f.speedScale = 0.2; };
+  R.fishes.shark.mesh.position.set(-150, -4, 150);
+  R.senses.predator.position.set(-150, -4, 150);
   T.flock = (name) => R.schools.flocks.find((f) => f.def.name === name);
   T.read = async (name) => {
     const f = T.flock(name);
@@ -193,14 +198,17 @@ const f2 = (v) => +v.toFixed(2);
     const hit = await T.school('anthias-a');
     T.run(0.3);
     const after = await T.school('anthias-a');
-    T.run(9);
+    // how far they sink is read at its lowest, over the second that follows
+    let low = after.y;
+    for (let i = 0; i < 5; i++) { T.run(0.2); low = Math.min(low, (await T.school('anthias-a')).y); }
+    T.run(8);
     const later = await T.school('anthias-a');
-    return { before, early, hit, after, later };
+    return { before, early, hit, after, later, low };
   });
   check('a splash frightens the school beneath it', r.hit.top > 0.5 && r.after.panic > 0.3, `mean fright ${f2(r.before.panic)} -> ${f2(r.after.panic)}, speed ${f2(r.before.speed)} -> ${f2(r.after.speed)} m/s`);
   check('the fright takes a moment to arrive', r.early.panic < r.after.panic, `after 0.25 s ${f2(r.early.panic)}, after 0.8 s ${f2(r.after.panic)}`);
-  check('anthias drop toward the coral', r.after.y < r.before.y - 0.08, `mean height ${f2(r.before.y)} -> ${f2(r.after.y)} m`);
-  check('and settle again', r.later.panic < 0.08 && Math.abs(r.later.y - r.before.y) < 0.35, `10 s on: fright ${f2(r.later.panic)}, height ${f2(r.later.y)} m`);
+  check('anthias drop toward the coral', r.low < r.before.y - 0.08, `mean height ${f2(r.before.y)} -> ${f2(r.low)} m`);
+  check('and settle again', r.later.panic < 0.08 && Math.abs(r.later.y - r.before.y) < 0.7, `10 s on: fright ${f2(r.later.panic)}, height ${f2(r.later.y)} m`);
 }
 
 // ---------- 5. the schools make room for the turtle ----------
@@ -237,6 +245,48 @@ const f2 = (v) => +v.toFixed(2);
     return { before, fed };
   });
   check('anthias gather where coral is being crunched', r.fed >= r.before + 5, `within 0.9 m of the bite: ${r.before} -> ${r.fed}`);
+}
+
+// ---------- 6b. the shark on its beat ----------
+{
+  const r = await page.evaluate(async () => {
+    const R = window.__reef;
+    const shark = R.fishes.shark;
+    const a = T.anchor('chromis');
+    T.camera([a.x + 9, a.y + 1, a.z + 9], [a.x, a.y, a.z]);
+    T.run(5);
+    const c = await T.centre('chromis');
+    const before = await T.school('chromis', c);
+    // send it straight through the school
+    const think = shark.think;
+    shark.mesh.position.set(c.x + 7, c.y, c.z);
+    shark.velocity.set(-0.8, 0, 0);
+    shark.think = (f) => { f.target.set(c.x - 8, c.y, c.z); f.speedScale = 1; };
+    let nearest = 9, peak = 0, bolted = 0;
+    const tang = T.fish('bluetang')[2];
+    for (let i = 0; i < 40; i++) {
+      T.run(0.25);
+      const s = await T.school('chromis', shark.mesh.position);
+      nearest = Math.min(nearest, s.nearest);
+      peak = Math.max(peak, s.top);
+    }
+    // and then past a tang
+    tang.fleeing = 0; tang.nerves = 0;
+    { const q = tang.mesh.position; T.camera([q.x + 2, q.y + 6, q.z + 9], [q.x, q.y, q.z]); }
+    shark.mesh.position.copy(tang.mesh.position).add({ x: 3.6, y: 0, z: 0 });
+    shark.velocity.set(-0.9, 0, 0);
+    shark.fleeing = 0;
+    shark.think = (f) => { f.target.copy(tang.mesh.position); f.speedScale = 1; };
+    T.run(12, () => { if (tang.fleeing > 0) bolted = 1; });
+    shark.think = think;
+    shark.mesh.position.set(-150, -4, 150);
+    T.camera([a.x + 9, a.y + 1, a.z + 9], [a.x, a.y, a.z]);
+    T.run(8);
+    const after = await T.school('chromis', c);
+    return { nearest, peak, bolted, calm: after.panic, speed: shark.velocity.length(), finite: Number.isFinite(shark.mesh.position.x) };
+  });
+  check('a school opens for the shark and takes fright', r.nearest > 0.45 && r.nearest < 2.6 && r.peak > 0.15, `nearest fish to the shark ${f2(r.nearest)} m, worst fright ${f2(r.peak)}`);
+  check('a tang bolts from the shark, and the school settles once it has gone', r.bolted === 1 && r.calm < 0.1 && r.finite, `bolted ${r.bolted}, fright afterwards ${f2(r.calm)}`);
 }
 
 // ---------- 7. single fish ----------

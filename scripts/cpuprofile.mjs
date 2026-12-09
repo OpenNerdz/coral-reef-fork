@@ -11,18 +11,30 @@ const opt = (name, fallback) => {
 const { url } = await serve({ built: false });
 const { page, context } = await launch({ timeout: 420000 });
 page.on('pageerror', (e) => console.log('pageerror', e.message));
+// --load profiles the start-up instead of the frames: everything from the first request to the first picture
+const loading = argv.includes('--load');
+const cdp = await context.newCDPSession(page);
+await cdp.send('Profiler.enable');
+await cdp.send('Profiler.setSamplingInterval', { interval: loading ? 500 : 100 });
+if (loading) {
+  // once to warm the server's transforms, so the profile is of the page and not of Vite
+  await page.goto(`${url}?hud=0`, { waitUntil: 'load' });
+  await page.waitForFunction(() => document.body.classList.contains('ready'), null, { timeout: 90000 });
+  await cdp.send('Profiler.start');
+}
+const t0 = Date.now();
 await page.goto(`${url}?hud=0`, { waitUntil: 'load' });
 await assertGpu(page);
 await page.waitForFunction(() => document.body.classList.contains('ready'), null, { timeout: 90000 });
-await page.evaluate((c) => { window.__worldTaste.setCamera(c); window.__reef.swimmer.release(); }, opt('cam', 'hero'));
-if (argv.includes('--swim')) await page.keyboard.down('KeyW');
-await page.waitForTimeout(1500);
+if (loading) console.log(`[load] ${((Date.now() - t0) / 1000).toFixed(2)} s to the first picture`);
+if (!loading) {
+  await page.evaluate((c) => { window.__worldTaste.setCamera(c); window.__reef.swimmer.release(); }, opt('cam', 'hero'));
+  if (argv.includes('--swim')) await page.keyboard.down('KeyW');
+  await page.waitForTimeout(1500);
+}
 
-const cdp = await context.newCDPSession(page);
-await cdp.send('Profiler.enable');
-await cdp.send('Profiler.setSamplingInterval', { interval: 100 });
-await cdp.send('Profiler.start');
-const frames = await page.evaluate((ms) => new Promise((resolve) => {
+if (!loading) await cdp.send('Profiler.start');
+const frames = loading ? 1 : await page.evaluate((ms) => new Promise((resolve) => {
   let n = 0;
   const start = performance.now();
   const tick = (t) => { n++; if (t - start < ms) requestAnimationFrame(tick); else resolve(n); };
@@ -51,7 +63,7 @@ for (const [id, ms] of self) {
   }
 }
 const show = (title, map, count) => {
-  console.log(`\n${title} (ms per frame, ${frames} frames)`);
+  console.log(`\n${title} (${loading ? 'ms' : `ms per frame, ${frames} frames`})`);
   for (const [k, v] of [...map].sort((a, b) => b[1] - a[1]).slice(0, count)) console.log(`  ${(v / frames).toFixed(3).padStart(7)}  ${k}`);
 };
 show('self', flat, 28);

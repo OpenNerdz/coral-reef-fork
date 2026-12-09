@@ -28,6 +28,8 @@ export function createSenses() {
     calm: 0,
   };
   const turtle = { position: new THREE.Vector3(0, 100, 0), present: false };
+  /** The reef shark on its rounds. It never catches anything, but nothing waits to find that out. */
+  const predator = { position: new THREE.Vector3(0, 100, 0), course: new THREE.Vector3(), present: false };
   const shocks = Array.from({ length: SHOCKS }, () => ({ at: new THREE.Vector3(0, 100, 0), start: -100, strength: 0, id: 0 }));
   const last = new THREE.Vector3();
   let have = false, nextShock = 0, shockId = 0, now = 0;
@@ -44,6 +46,7 @@ export function createSenses() {
   return {
     player,
     turtle,
+    predator,
     shocks,
     shock,
     /** How hard a shock is felt at `distance` right now, 0..1, and 0 before its front has arrived. */

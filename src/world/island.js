@@ -1,193 +1,199 @@
-// What you see when you surface: a low island with a white beach and a dark band of palms, water villas
-// on stilts along a jetty, a dhoni riding at anchor and terns overhead.
+// What you see when you surface: a low island with a white beach sloping into the lagoon, a dense wall of
+// sea lettuce, screw pines and broadleaf canopy with coconut palms leaning out over the sand, water villas on
+// stilts along a jetty, a dhoni riding at anchor and terns overhead. Far islets on the horizon, cheaper.
 import * as THREE from 'three/webgpu';
 import {
-  Fn, vec2, vec3, color, attribute, uv, fract, positionWorld, positionLocal, mix, smoothstep, sin, texture,
+  Fn, vec2, vec3, float, color, attribute, uv, fract, positionWorld, positionLocal, cameraPosition, mix, smoothstep, texture,
+  abs, length, sin, cos, select, uniformArray,
 } from 'three/tsl';
-import { Mesher } from './mesher.js';
-import { rng, fbm2, fbm3, smooth } from '../core/noise.js';
+import { rng, smooth } from '../core/noise.js';
 import { uniforms } from '../render/optics.js';
 import { detailTexture } from '../render/surface-detail.js';
 import { ISLAND } from './layout.js';
-import { waveHeight } from './waves.js';
+import { waveHeight, waveHeightNode } from './waves.js';
+import { coastline, beachWidth, groundHeight, placeAt, reefFloor } from './isle-shape.js';
+import { growIsland } from './forest.js';
+import { PlantBuilder, plantMaterial, lin } from './foliage.js';
 
 const V = (x = 0, y = 0, z = 0) => new THREE.Vector3(x, y, z);
 
 /** Far islets that give the horizon something in every direction. */
 const ISLETS = [
-  { x: -270, z: -190, r: 34, seed: 9 },
-  { x: -150, z: 260, r: 46, seed: 23 },
-  { x: 285, z: 120, r: 30, seed: 41 },
+  { x: -270, z: -190, r: 34, seed: 9, beach: 8 },
+  { x: -150, z: 260, r: 46, seed: 23, beach: 10 },
+  { x: 285, z: 120, r: 30, seed: 41, beach: 8 },
 ];
 
-function coastline(a, isle = ISLAND) {
-  return isle.r * (1 + fbm2(Math.cos(a) * 1.7 + 5 + (isle.seed ?? 0), Math.sin(a) * 1.7, 3) * 0.42);
-}
+/** Middle of the area you can swim in (the swimmer is held within about 80 m of it). */
+const PLAY = { x: -6, z: -14 };
 
-/** Ground height of the island at distance d from its centre, along angle a. */
-function ground(d, a, isle = ISLAND) {
-  const edge = coastline(a, isle);
-  const t = (edge - d) / edge; // 0 at the waterline, 1 in the middle
-  if (t < 0) return t * 14;
-  return Math.min(1.9, t * 14) + smooth(0.15, 0.6, t) * fbm2(d * 0.07, a * 6, 3) * 1.2;
-}
-
-function islandGround(isle = ISLAND) {
-  const rings = 40, segments = 128;
-  const position = [], index = [], inland = [];
-  for (let j = 0; j <= rings; j++) {
-    const k = j / rings;
-    for (let i = 0; i <= segments; i++) {
-      const a = (i / segments) * Math.PI * 2;
-      const d = coastline(a, isle) * 1.12 * k;
-      position.push(isle.x + Math.cos(a) * d, ground(d, a, isle), isle.z + Math.sin(a) * d);
-      inland.push(1 - d / coastline(a, isle));
+/**
+ * The ground as rings that follow the coast: fine across the beach and the waterline, coarse inland where the
+ * forest hides it. aBeach = (metres inland from the waterline, beach width there).
+ */
+function islandGround(isle, { segments, fine, floor = null, shadow = null }) {
+  const under = fine ? [-34, -26, -20, -16, -13, -10.5, -8.4, -6.6, -5.1, -3.9, -2.9, -2.1, -1.45, -0.9, -0.42] : [-30, -14, -7, -3, -1];
+  const beach = fine ? [0, 0.035, 0.075, 0.12, 0.17, 0.23, 0.3, 0.38, 0.47, 0.56, 0.66, 0.76, 0.86, 0.94, 1] : [0, 0.12, 0.3, 0.55, 0.8, 1];
+  const inland = fine ? [0.9, 2, 3.4, 5.2, 7.6] : [2.5, 6];
+  const core = fine ? [0.74, 0.52, 0.32, 0.15, 0] : [0.5, 0];
+  const rings = under.length + beach.length + inland.length + core.length;
+  const position = new Float32Array(segments * rings * 3);
+  const info = new Float32Array(segments * rings * 2);
+  let k = 0;
+  for (let i = 0; i < segments; i++) {
+    const a = (i / segments) * Math.PI * 2;
+    const edge = coastline(a, isle), w = beachWidth(a, isle);
+    const ss = [...under, ...beach.map((f) => f * w), ...inland.map((x) => w + x)];
+    const last = edge - w - inland[inland.length - 1];
+    const ds = [...ss.map((s) => edge - s), ...core.map((f) => Math.max(0, last) * f)];
+    for (const d of ds) {
+      const x = isle.x + Math.cos(a) * d, z = isle.z + Math.sin(a) * d;
+      position.set([x, groundHeight(a, d, isle, floor ? floor(x, z) : null), z], k * 3);
+      info.set([edge - d, w], k * 2);
+      k++;
     }
   }
-  const w = segments + 1;
-  for (let j = 0; j < rings; j++) {
-    for (let i = 0; i < segments; i++) {
-      const a = j * w + i, b = a + 1, c = a + w, e = c + 1;
-      index.push(a, b, c, b, e, c);
+  const index = [];
+  for (let i = 0; i < segments; i++) {
+    const i2 = (i + 1) % segments;
+    for (let j = 0; j < rings - 1; j++) {
+      const a = i * rings + j, b = i2 * rings + j;
+      index.push(a, a + 1, b, b, a + 1, b + 1);
     }
   }
   const g = new THREE.BufferGeometry();
-  g.setAttribute('position', new THREE.Float32BufferAttribute(position, 3));
-  g.setAttribute('aInland', new THREE.Float32BufferAttribute(inland, 1));
+  g.setAttribute('position', new THREE.BufferAttribute(position, 3));
+  g.setAttribute('aBeach', new THREE.BufferAttribute(info, 2));
   g.setIndex(index);
   g.computeVertexNormals();
-  const m = new THREE.MeshStandardNodeMaterial({ roughness: 0.95, side: THREE.DoubleSide });
-  m.colorNode = Fn(() => {
-    const wp = positionWorld;
-    const grain = texture(detailTexture(), wp.xz.mul(0.35)).a;
-    const patch = texture(detailTexture(), wp.xz.mul(0.06)).b;
-    const sand = mix(color('#e9ddbd'), color('#fbf3dc'), patch).mul(grain.mul(0.14).add(0.93));
-    const wet = mix(color('#c8b48c'), sand, smoothstep(0.05, 0.55, wp.y));
-    const soil = mix(color('#3e5a26'), color('#6d7a35'), patch);
-    return mix(wet, soil, smoothstep(0.13, 0.2, attribute('aInland', 'float').add(patch.sub(0.5).mul(0.1))));
-  })();
-  return new THREE.Mesh(g, m);
+  g.computeBoundingSphere();
+  const mesh = new THREE.Mesh(g, shadow ? groundMaterial(shadow) : (isletGround ??= groundMaterial(null)));
+  mesh.name = fine ? 'island-ground' : 'islet-ground';
+  return mesh;
 }
 
-/** A coconut palm: leaning ringed trunk and a crown of arching, slit fronds. */
-function palmGeometry(seed) {
-  const r = rng(seed);
-  const trunk = new Mesher();
-  const H = r.range(6.5, 9.5);
-  const lean = r.range(0.5, 2.2), la = r() * Math.PI * 2;
-  const pts = [];
-  for (let i = 0; i <= 7; i++) {
-    const t = i / 7;
-    pts.push(V(Math.cos(la) * lean * t * t, H * t, Math.sin(la) * lean * t * t));
-  }
-  trunk.tube(pts, (i, t) => (0.2 - t * 0.09) * (1 + (i % 2) * 0.08), 6, (t) => [0, 0.6 + t * 0.4], { cap: false });
-  const crown = pts[pts.length - 1];
-  const leaves = new Mesher();
-  const fronds = 13;
-  for (let f = 0; f < fronds; f++) {
-    const a = (f / fronds) * Math.PI * 2 + r.range(-0.25, 0.25);
-    const rise = r.range(-0.15, 1.0);
-    const len = r.range(2.8, 3.9);
-    const out = V(Math.cos(a), 0, Math.sin(a));
-    const side = V(-out.z, 0, out.x);
-    const at = (t) => crown.clone().addScaledVector(out, len * t * (1 - t * 0.12)).add(V(0, len * (rise * t * 0.75 - t * t * 0.78), 0));
-    const n = 16;
-    for (let i = 0; i < n; i++) {
-      const t0 = i / n, t1 = (i + 0.8) / n;
-      const p0 = at(t0), p1 = at(t1);
-      const w = len * 0.22 * Math.sin(Math.min(1, t0 * 1.1 + 0.08) * Math.PI) + 0.1;
-      for (const s of [-1, 1]) {
-        const tipPoint = at(Math.min(1.08, t0 + 0.16)).addScaledVector(side, s * w).add(V(0, -w * 0.38, 0));
-        const shade = [t0, 0.65 + r() * 0.35];
-        if (s > 0) leaves.triangle(p0, tipPoint, p1, shade, [1, shade[1]], shade);
-        else leaves.triangle(p0, p1, tipPoint, shade, shade, [1, shade[1]]);
-      }
-    }
-  }
-  return { trunk: trunk.build(), leaves: leaves.build() };
-}
-
-function shrubGeometry(seed) {
-  const m = new Mesher();
-  m.blob(V(0, 0, 0), (d) => 1 + fbm3(d.x * 2.6 + seed, d.y * 2.6, d.z * 2.6, 4) * 1.1, 28, 14, (d) => [0, 0.45 + 0.55 * Math.max(0, d.y)], -0.25);
-  return m.build();
-}
-
-let plantKit = null;
-function plants() {
-  if (plantKit) return plantKit;
+let isletGround = null;
+function groundMaterial(shadow) {
+  const m = new THREE.MeshStandardNodeMaterial({ roughness: 0.95 });
   const wp = positionWorld;
-  const leafMat = new THREE.MeshStandardNodeMaterial({ roughness: 0.75, side: THREE.DoubleSide });
-  const shade = attribute('aShade', 'vec2');
-  leafMat.colorNode = mix(color('#24501c'), color('#7fa238'), shade.x.mul(0.5).add(texture(detailTexture(), wp.xz.mul(0.11)).b.mul(0.5))).mul(shade.y);
-  leafMat.emissiveNode = color('#2c4a12').mul(0.12);
-  leafMat.positionNode = Fn(() => {
-    const t = uniforms.time;
-    const sway = sin(t.mul(1.3).add(positionLocal.x.mul(0.31)).add(positionLocal.z.mul(0.23)));
-    const flutter = sin(t.mul(3.7).add(positionLocal.x.mul(2.1)));
-    return positionLocal.add(vec3(sway.mul(0.14), flutter.mul(0.05), sway.mul(0.09)).mul(shade.x));
+  const beach = attribute('aBeach', 'vec2');
+  const detail = detailTexture();
+  // the swash rides the same waves as the sea surface, damped with distance from the eye just as it is
+  const calm = float(1).sub(smoothstep(60, 220, length(wp.xz.sub(cameraPosition.xz))));
+  const edge = wp.y.sub(waveHeightNode(wp.xz, uniforms.time).mul(calm));
+  m.colorNode = Fn(() => {
+    const grain = texture(detail, wp.xz.mul(0.35)).a;
+    const fine = texture(detail, wp.xz.mul(1.3)).a;
+    const patch = texture(detail, wp.xz.mul(0.05)).b;
+    const s = beach.x, w = beach.y;
+    const dry = mix(color('#efe8d6'), color('#fcfaf2'), smoothstep(0.3, 0.75, patch)).mul(grain.mul(0.1).add(fine.mul(0.06)).add(0.9));
+    // the wet band the swash keeps dark, with a ragged top
+    const wetTop = float(0.27).add(texture(detail, wp.xz.mul(0.09)).b.sub(0.5).mul(0.24));
+    const wet = mix(color('#c3b28b'), color('#d2c3a0'), patch);
+    const c = mix(wet, dry, smoothstep(wetTop.sub(0.12), wetTop.add(0.03), wp.y)).toVar();
+    // the high-tide wrack line: a broken band of dry weed, twigs and shell grit
+    const wrackY = float(0.68).add(texture(detail, wp.xz.mul(0.04).add(0.3)).b.sub(0.5).mul(0.4));
+    const wrack = smoothstep(0.14, 0.0, abs(wp.y.sub(wrackY))).mul(smoothstep(0.42, 0.66, texture(detail, wp.xz.mul(0.11)).b));
+    c.assign(mix(c, color('#b3a387'), wrack.mul(0.35)));
+    // leaf litter and husks toward the vegetation, dark soil under it
+    const toVeg = s.sub(w);
+    const spots = smoothstep(0.58, 0.76, texture(detail, wp.xz.mul(0.7)).b).mul(smoothstep(-5, -0.5, toVeg));
+    c.assign(mix(c, color('#86704e'), spots.mul(0.55)));
+    const soil = mix(color('#3f3626'), color('#5f5238'), patch);
+    c.assign(mix(c, soil, smoothstep(-0.8, 1.4, toVeg.add(texture(detail, wp.xz.mul(0.21)).b.sub(0.5).mul(2.6)))));
+    if (shadow) {
+      const sh = texture(shadow.texture, wp.xz.sub(vec2(shadow.min[0], shadow.min[1])).div(shadow.size)).r;
+      c.assign(c.mul(mix(vec3(1), vec3(0.4, 0.45, 0.55), sh)));
+    }
+    // under water it settles to the colour of the reef flat's sand
+    c.assign(mix(c, color('#d8cfb2'), smoothstep(-0.12, -0.9, wp.y)));
+    // foam lace riding the edge of each wave
+    const lace = smoothstep(0.38, 0.64, texture(detail, wp.xz.mul(0.85).add(vec2(uniforms.time.mul(0.011), 0))).b);
+    const foam = smoothstep(-0.06, -0.01, edge).mul(smoothstep(0.075, 0.012, edge)).mul(lace.mul(0.65).add(0.35));
+    c.assign(mix(c, vec3(1.0, 1.0, 0.97), foam.mul(0.9)));
+    return c;
   })();
-  const trunkMat = new THREE.MeshStandardNodeMaterial({ roughness: 0.95 });
-  trunkMat.colorNode = mix(color('#6d5a44'), color('#a08c6c'), shade.y);
-  const bushMat = new THREE.MeshStandardNodeMaterial({ roughness: 0.9 });
-  bushMat.colorNode = Fn(() => {
-    const a = texture(detailTexture(), wp.xz.mul(0.4).add(wp.y.mul(0.3)));
-    const b = texture(detailTexture(), wp.zx.mul(0.13).add(wp.y.mul(0.21)));
-    const c = mix(color('#1f4419'), color('#628a30'), smoothstep(0.35, 0.75, a.g));
-    return mix(c, color('#8aa545'), smoothstep(0.6, 0.8, b.b).mul(0.6)).mul(shade.y).mul(a.a.mul(0.5).add(0.72));
-  })();
-
-  plantKit = {
-    leafMat, trunkMat, bushMat,
-    palms: [palmGeometry(1), palmGeometry(2), palmGeometry(3)],
-    shrubs: [shrubGeometry(0), shrubGeometry(11), shrubGeometry(22)],
-  };
-  return plantKit;
+  m.roughnessNode = mix(float(0.4), float(0.96), smoothstep(0.08, 0.32, edge));
+  return m;
 }
 
-function vegetation(isle = ISLAND, { palmCount = 120, shrubCount = 340 } = {}) {
-  const group = new THREE.Group();
-  const r = rng(2024 + (isle.seed ?? 0));
-  const { leafMat, trunkMat, bushMat, palms, shrubs } = plants();
-  const spot = (minIn, maxIn) => {
-    const a = r() * Math.PI * 2;
-    const edge = coastline(a, isle);
-    const d = edge * (1 - (minIn + (maxIn - minIn) * Math.sqrt(r())));
-    return [isle.x + Math.cos(a) * d, ground(d, a, isle), isle.z + Math.sin(a) * d, a];
+/** Ground shade under the trees, from the casters forest.js lists, rasterised once into a small texture. */
+function shadowMap(casters, isle, res = 640) {
+  const size = (isle.r * 1.5 + 12) * 2;
+  const min = [isle.x - size / 2, isle.z - size / 2];
+  const px = size / res;
+  const light = new Float32Array(res * res).fill(1);
+  const stamp = (x0, z0, x1, z1, reach, cov) => {
+    const i0 = Math.max(0, Math.floor((Math.min(x0, x1) - reach - min[0]) / px)), i1 = Math.min(res - 1, Math.ceil((Math.max(x0, x1) + reach - min[0]) / px));
+    const j0 = Math.max(0, Math.floor((Math.min(z0, z1) - reach - min[1]) / px)), j1 = Math.min(res - 1, Math.ceil((Math.max(z0, z1) + reach - min[1]) / px));
+    for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) {
+      const v = cov(min[0] + (i + 0.5) * px, min[1] + (j + 0.5) * px);
+      if (v > 0) light[j * res + i] *= 1 - v;
+    }
   };
-  const m = new THREE.Matrix4(), q = new THREE.Quaternion(), e = new THREE.Euler();
+  for (const [x, z, R, k] of casters.discs) stamp(x, z, x, z, R, (u, w) => k * smooth(R, R * 0.5, Math.hypot(u - x, w - z)));
+  for (const [x0, z0, x1, z1, half, k] of casters.lines) {
+    const dx = x1 - x0, dz = z1 - z0, L2 = dx * dx + dz * dz || 1;
+    stamp(x0, z0, x1, z1, half, (u, w) => {
+      const t = Math.min(1, Math.max(0, ((u - x0) * dx + (w - z0) * dz) / L2));
+      return k * smooth(half, half * 0.35, Math.hypot(u - x0 - dx * t, w - z0 - dz * t));
+    });
+  }
+  const data = new Uint8Array(res * res);
+  for (let j = 0; j < res; j++) for (let i = 0; i < res; i++) {
+    let sum = 0, n = 0;
+    for (let b = -1; b <= 1; b++) for (let a = -1; a <= 1; a++) {
+      const ii = i + a, jj = j + b;
+      if (ii < 0 || jj < 0 || ii >= res || jj >= res) continue;
+      sum += light[jj * res + ii]; n++;
+    }
+    data[j * res + i] = Math.round((1 - sum / n) * 255);
+  }
+  const t = new THREE.DataTexture(data, res, res, THREE.RedFormat, THREE.UnsignedByteType);
+  t.magFilter = THREE.LinearFilter;
+  t.minFilter = THREE.LinearMipmapLinearFilter;
+  t.generateMipmaps = true;
+  t.wrapS = t.wrapT = THREE.ClampToEdgeWrapping;
+  t.needsUpdate = true;
+  return { texture: t, min, size };
+}
 
-  for (const [v, p] of palms.entries()) {
-    const n = palmCount;
-    const trunk = new THREE.InstancedMesh(p.trunk, trunkMat, n);
-    const leaves = new THREE.InstancedMesh(p.leaves, leafMat, n);
-    for (let i = 0; i < n; i++) {
-      const edge = i < n * 0.28;
-      const [x, y, z] = spot(edge ? 0.12 : 0.18, edge ? 0.2 : 0.95);
-      q.setFromEuler(e.set(0, r() * 7, 0));
-      const s = r.range(0.65, 1.25);
-      m.compose(V(x, y - 0.2, z), q, V(s, s * r.range(0.9, 1.2), s));
-      trunk.setMatrixAt(i, m);
-      leaves.setMatrixAt(i, m);
+/** Bleached driftwood and fallen coconuts along the top of the beach, as one mesh. */
+function beachLitter(isle, toward) {
+  const r = rng(808);
+  const B = new PlantBuilder();
+  const wood = [lin('#b9ae9c'), lin('#a29684'), lin('#8d806c')];
+  for (let i = 0; i < 16; i++) {
+    let a = r() * Math.PI * 2;
+    if (Math.cos(a) * toward.x + Math.sin(a) * toward.y < -0.2 && r() < 0.7) a += Math.PI;
+    const w = beachWidth(a, isle);
+    const at = placeAt(a, w * r.range(0.42, 0.85), isle);
+    const len = r.range(1.2, 3.8), rad = r.range(0.05, 0.13), yaw = r() * Math.PI;
+    const dir = V(Math.cos(yaw), 0, Math.sin(yaw));
+    const pts = [];
+    for (let k = 0; k <= 4; k++) {
+      const t = k / 4 - 0.5;
+      const p = V(at.x, 0, at.z).addScaledVector(dir, t * len).add(V(0, 0, Math.sin(t * 3 + i) * 0.12));
+      p.y = groundHeight(Math.atan2(p.z - isle.z, p.x - isle.x), Math.hypot(p.x - isle.x, p.z - isle.z), isle) + rad * 0.55;
+      pts.push(p);
     }
-    trunk.name = `palm-trunks-${v}`;
-    group.add(trunk, leaves);
-  }
-  for (let v = 0; v < 3; v++) {
-    const n = shrubCount;
-    const mesh = new THREE.InstancedMesh(shrubs[v], bushMat, n);
-    for (let i = 0; i < n; i++) {
-      // a taller, thicker band toward the beach hides the bare trunks, as broadleaf scrub does
-      const rim = i < n * 0.45;
-      const [x, y, z] = spot(rim ? 0.15 : 0.2, rim ? 0.27 : 0.98);
-      q.setFromEuler(e.set(r.range(-0.2, 0.2), r() * 7, r.range(-0.2, 0.2)));
-      const s = rim ? r.range(1.3, 3.2) : r.range(0.9, 2.8);
-      m.compose(V(x, y + s * 0.25, z), q, V(s, s * r.range(0.75, 1.35), s));
-      mesh.setMatrixAt(i, m);
+    B.tube(pts, (t) => rad * (1.15 - 0.5 * t), 5, r.pick(wood), () => [0, 0.85]);
+    if (r() < 0.5) {
+      const from = pts[2], branch = from.clone().add(V(Math.cos(yaw + 0.9) * len * 0.3, 0.05, Math.sin(yaw + 0.9) * len * 0.3));
+      B.tube([from, from.clone().lerp(branch, 0.5).add(V(0, 0.08, 0)), branch], () => rad * 0.45, 4, r.pick(wood), () => [0, 0.85]);
     }
-    group.add(mesh);
   }
-  return group;
+  const husks = [lin('#6b4a2c'), lin('#8a6a3c'), lin('#5d6a2a')];
+  for (let i = 0; i < 40; i++) {
+    const a = r() * Math.PI * 2;
+    if (Math.cos(a) * toward.x + Math.sin(a) * toward.y < -0.3) continue;
+    const at = placeAt(a, beachWidth(a, isle) * r.range(0.6, 1.05), isle);
+    const s = r.range(0.1, 0.15);
+    B.lump(V(at.x, at.y + s * 0.6, at.z), V(s, s * 0.9, s * 1.1), r.pick(husks), 0.8, { detail: 0, aoBottom: 0.5 });
+  }
+  const mesh = new THREE.Mesh(B.build(), plantMaterial());
+  mesh.name = 'beach-litter';
+  return mesh;
 }
 
 /** A hip roof: broad eaves, short ridge, a gentle sag, and a ragged fringe of thatch hanging off the edge. */
@@ -390,62 +396,93 @@ function dhoni() {
   group.add(new THREE.Mesh(hullGeo, hull));
   const wood = new THREE.MeshStandardNodeMaterial({ color: '#a97c4e', roughness: 0.8 });
   const canvas = new THREE.MeshStandardNodeMaterial({ color: '#d8c294', roughness: 0.95, side: THREE.DoubleSide });
+  // the planks, posts and stem in one mesh, the shade in another: three draws for the whole boat
   const box = new THREE.BoxGeometry(1, 1, 1);
-  const add = (material, x, y, z, sx, sy, sz, rz = 0) => {
-    const mesh = new THREE.Mesh(box, material);
-    mesh.position.set(x, y, z);
-    mesh.scale.set(sx, sy, sz);
-    mesh.rotation.z = rz;
-    group.add(mesh);
-  };
-  add(wood, -0.2, 0.46, 0, 4.6, 0.07, 1.4);
-  for (const x of [-1.7, 0.7]) for (const z of [-0.7, 0.7]) add(wood, x, 1.05, z, 0.07, 1.25, 0.07);
-  add(canvas, -0.5, 1.72, 0, 2.8, 0.08, 1.75);
+  const m = new THREE.Matrix4();
+  const placed = (x, y, z, sx, sy, sz) => box.clone().applyMatrix4(m.makeScale(sx, sy, sz).setPosition(x, y, z));
+  const woodParts = [placed(-0.2, 0.46, 0, 4.6, 0.07, 1.4)];
+  for (const x of [-1.7, 0.7]) for (const z of [-0.7, 0.7]) woodParts.push(placed(x, 1.05, z, 0.07, 1.25, 0.07));
   // the high curved stem
-  const stem = new THREE.Mesh(new THREE.TubeGeometry(new THREE.QuadraticBezierCurve3(V(2.75, 0.4, 0), V(3.55, 0.9, 0), V(3.15, 2.0, 0)), 14, 0.08, 7), wood);
-  group.add(stem);
+  woodParts.push(new THREE.TubeGeometry(new THREE.QuadraticBezierCurve3(V(2.75, 0.4, 0), V(3.55, 0.9, 0), V(3.15, 2.0, 0)), 14, 0.08, 7));
+  group.add(new THREE.Mesh(mergeGeometries(woodParts), wood), new THREE.Mesh(placed(-0.5, 1.72, 0, 2.8, 0.08, 1.75), canvas));
   return group;
 }
 
+/**
+ * White terns wheeling over the lagoon and the island. One mesh for the whole flock: each vertex knows its
+ * bird, and the vertex shader flaps the wings and puts the bird where update() says it is.
+ */
 function terns(count = 7) {
   const r = rng(77);
-  const wing = new THREE.BufferGeometry();
-  wing.setAttribute('position', new THREE.Float32BufferAttribute([
-    0.12, 0, 0, -0.1, 0, 0, 0.04, 0, 0.3, -0.07, 0, 0.3, -0.12, 0, 0.62,
-  ], 3));
-  wing.setIndex([0, 2, 1, 1, 2, 3, 2, 4, 3]);
-  wing.computeVertexNormals();
-  const white = new THREE.MeshStandardNodeMaterial({ color: '#f4f6f8', roughness: 0.7, side: THREE.DoubleSide });
-  white.emissiveNode = color('#8fa4bc').mul(0.35);
+  const position = [], normal = [], bird = [], wing = [], index = [];
   const body = new THREE.SphereGeometry(1, 10, 8);
   body.scale(0.2, 0.05, 0.055);
-  const flock = new THREE.Group();
-  const birds = Array.from({ length: count }, (_, i) => {
-    const bird = new THREE.Group();
-    bird.add(new THREE.Mesh(body, white));
-    const left = new THREE.Mesh(wing, white), right = new THREE.Mesh(wing, white);
-    right.scale.z = -1;
-    bird.add(left, right);
-    flock.add(bird);
-    return {
-      bird, left, right,
-      centre: i < 3 ? V(r.range(-14, 10), 0, r.range(-26, 4)) : V(ISLAND.x + r.range(-40, 10), 0, ISLAND.z + r.range(10, 55)),
-      radius: r.range(7, 20), height: r.range(7, 17), speed: r.range(3.5, 6) * r.sign(), phase: r() * 6,
-    };
-  });
+  const wingPts = [0.12, 0, 0, -0.1, 0, 0, 0.04, 0, 0.3, -0.07, 0, 0.3, -0.12, 0, 0.62];
+  for (let b = 0; b < count; b++) {
+    let base = position.length / 3;
+    const bp = body.attributes.position, bn = body.attributes.normal;
+    for (let i = 0; i < bp.count; i++) {
+      position.push(bp.getX(i), bp.getY(i), bp.getZ(i));
+      normal.push(bn.getX(i), bn.getY(i), bn.getZ(i));
+      bird.push(b); wing.push(0);
+    }
+    for (const i of body.index.array) index.push(base + i);
+    for (const side of [1, -1]) {
+      base = position.length / 3;
+      for (let i = 0; i < 5; i++) {
+        position.push(wingPts[i * 3], 0, wingPts[i * 3 + 2] * side);
+        normal.push(0, 1, 0);
+        bird.push(b); wing.push(1);
+      }
+      const tris = [0, 2, 1, 1, 2, 3, 2, 4, 3];
+      for (let k = 0; k < tris.length; k += 3) {
+        if (side > 0) index.push(base + tris[k], base + tris[k + 1], base + tris[k + 2]);
+        else index.push(base + tris[k], base + tris[k + 2], base + tris[k + 1]);
+      }
+    }
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(position, 3));
+  g.setAttribute('normal', new THREE.Float32BufferAttribute(normal, 3));
+  g.setAttribute('aBird', new THREE.Float32BufferAttribute(bird, 1));
+  g.setAttribute('aWing', new THREE.Float32BufferAttribute(wing, 1));
+  g.setIndex(index);
+
+  const poses = Array.from({ length: count }, () => new THREE.Vector4()); // x, y, z, heading
+  const moves = Array.from({ length: count }, () => new THREE.Vector4()); // bank, wing lift
+  const poseNode = uniformArray(poses, 'vec4'), moveNode = uniformArray(moves, 'vec4');
+  const white = new THREE.MeshStandardNodeMaterial({ color: '#f4f6f8', roughness: 0.7, side: THREE.DoubleSide });
+  white.emissiveNode = color('#8fa4bc').mul(0.35);
+  white.positionNode = Fn(() => {
+    const id = attribute('aBird', 'float').toInt();
+    const pose = poseNode.element(id), move = moveNode.element(id);
+    const p = positionLocal;
+    // a wing turns about the body's long axis
+    const lift = move.y;
+    const flapped = select(attribute('aWing', 'float').greaterThan(0.5), vec3(p.x, p.z.abs().mul(sin(lift)), p.z.mul(cos(lift))), p);
+    // bank about the long axis, then turn to the heading (Euler order YXZ, as Object3D would)
+    const cb = cos(move.x), sb = sin(move.x);
+    const q = vec3(flapped.x, flapped.y.mul(cb).sub(flapped.z.mul(sb)), flapped.y.mul(sb).add(flapped.z.mul(cb)));
+    const ch = cos(pose.w), sh = sin(pose.w);
+    return vec3(q.x.mul(ch).add(q.z.mul(sh)), q.y, q.z.mul(ch).sub(q.x.mul(sh))).add(pose.xyz);
+  })();
+  const flock = new THREE.Mesh(g, white);
+  flock.name = 'terns';
+  flock.frustumCulled = false; // the birds are placed in the shader
+  const birds = Array.from({ length: count }, (_, i) => ({
+    centre: i < 3 ? V(r.range(-14, 10), 0, r.range(-26, 4)) : V(ISLAND.x + r.range(-40, 10), 0, ISLAND.z + r.range(10, 55)),
+    radius: r.range(7, 20), height: r.range(7, 17), speed: r.range(3.5, 6) * r.sign(), phase: r() * 6,
+  }));
   return {
     group: flock,
     update(time) {
-      for (const b of birds) {
+      birds.forEach((b, i) => {
         const a = b.phase + (time * b.speed) / b.radius;
-        b.bird.position.set(b.centre.x + Math.cos(a) * b.radius, b.height + Math.sin(a * 2.3) * 1.2, b.centre.z + Math.sin(a) * b.radius);
-        b.bird.rotation.set(-0.25 * Math.sign(b.speed), -a - (b.speed > 0 ? Math.PI / 2 : -Math.PI / 2), 0, 'YXZ');
+        poses[i].set(b.centre.x + Math.cos(a) * b.radius, b.height + Math.sin(a * 2.3) * 1.2, b.centre.z + Math.sin(a) * b.radius, -a - (b.speed > 0 ? Math.PI / 2 : -Math.PI / 2));
         const beat = Math.sin(time * 7 + b.phase * 3);
         const gliding = Math.sin(time * 0.6 + b.phase) > 0.2;
-        const lift = gliding ? 0.14 : beat * 0.65;
-        b.left.rotation.x = -lift;
-        b.right.rotation.x = lift;
-      }
+        moves[i].set(-0.25 * Math.sign(b.speed), gliding ? 0.14 : beat * 0.65, 0, 0);
+      });
     },
   };
 }
@@ -453,21 +490,28 @@ function terns(count = 7) {
 export function createIsland() {
   const group = new THREE.Group();
   group.name = 'island';
-  group.add(islandGround(), vegetation(), villas());
-  for (const isle of ISLETS) group.add(islandGround(isle), vegetation(isle, { palmCount: Math.round(isle.r * 1.1), shrubCount: Math.round(isle.r * 3.4) }));
+  const toward = new THREE.Vector2(PLAY.x - ISLAND.x, PLAY.z - ISLAND.z).normalize();
+  const plants = growIsland(ISLAND, { toward });
+  const shadow = shadowMap(plants.casters, ISLAND);
+  group.add(islandGround(ISLAND, { segments: 448, fine: true, floor: reefFloor, shadow }), plants.group, beachLitter(ISLAND, toward), villas());
+  for (const isle of ISLETS) {
+    const p = growIsland(isle, { lite: true, density: 0.85 });
+    group.add(islandGround(isle, { segments: 144, fine: false }), p.group);
+  }
 
   const boat = dhoni();
   const mooring = V(19, 0, -25);
-  group.add(boat);
   const birds = terns();
-  group.add(birds.group);
-  group.traverse((o) => { o.matrixAutoUpdate = true; });
+  // everything but the boat and the birds stands still
+  group.traverse((o) => { o.castShadow = false; o.receiveShadow = false; o.updateMatrix(); o.matrixAutoUpdate = false; });
+  group.add(boat, birds.group);
 
   return {
     group,
     boat,
     update(dt, time, camera) {
       const t = time;
+      // from under the surface none of this can be seen (the surface is opaque from below)
       group.visible = camera.position.y > -1.6;
       if (!group.visible) return;
       const x = mooring.x + Math.sin(t * 0.05) * 0.8, z = mooring.z + Math.cos(t * 0.043) * 0.8;

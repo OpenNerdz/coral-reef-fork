@@ -77,6 +77,7 @@ export function createSchools({ renderer, scale = 1, senses = null }) {
   const playerVel = uniform(new THREE.Vector3());
   const calm = uniform(0);
   const turtle = uniform(new THREE.Vector3(0, 100, 0));
+  const predator = uniform(new THREE.Vector3(0, 100, 0));
   // xyz where it hit the water, w when
   const shocks = Array.from({ length: SHOCKS }, () => ({ at: uniform(new THREE.Vector4(0, 100, 0, -100)), strength: uniform(0) }));
   // xyz where a parrotfish is feeding, w how fresh the crumbs are
@@ -180,6 +181,12 @@ export function createSchools({ renderer, scale = 1, senses = null }) {
       const room = clamp(float(1).sub(turtleRange.div(1.5)), 0, 1);
       acc.addAssign(fromTurtle.div(turtleRange).mul(room.mul(def.flee[1] * 0.7)));
 
+      // ---------- the shark: seen from further off than any swimmer, and nobody is curious ----------
+      const fromShark = p.sub(predator);
+      const sharkRange = length(fromShark).max(1e-3);
+      const dread = clamp(float(1).sub(sharkRange.div(def.flee[0] + 1.3)), 0, 1);
+      acc.addAssign(fromShark.div(sharkRange).add(vec3(0, temper.shelter > 0.5 ? -0.3 : 0.05, 0)).mul(dread.mul(dread.add(0.4)).mul(def.flee[1] * 1.3)));
+
       // ---------- a splash overhead: the fright spreads outward from where it hit ----------
       const startle = float(0).toVar();
       for (const s of shocks) {
@@ -202,7 +209,7 @@ export function createSchools({ renderer, scale = 1, senses = null }) {
       // floor and surface
       const floorY = texture(floorMap, p.xz.sub(vec2(MAP.x0, MAP.z0)).div(MAP.size)).level(0).r;
       // fright is catching: a fish takes on most of the alarm of its most frightened neighbour
-      const panicNow = max(max(fear, startle), alarm.mul(0.92).sub(0.03));
+      const panicNow = max(max(max(fear, dread), startle), alarm.mul(0.92).sub(0.03));
       if (temper.shelter > 0) {
         // the small reef fish drop toward the coral
         acc.y.addAssign(min(floorY.add(0.5).sub(p.y), 0).mul(max(panicNow, scared)).mul(temper.shelter * 3.5));
@@ -225,12 +232,15 @@ export function createSchools({ renderer, scale = 1, senses = null }) {
     })().compute(N);
 
     // ---------- drawing ----------
-    const geometry = fishGeometry(SHAPES[def.species], { rings: 12, segments: 10 });
+    // a thousand of these are drawn: fins with fewer facets than the fish you meet one at a time
+    const geometry = fishGeometry(SHAPES[def.species], { rings: 12, segments: 10, fins: 0.45 });
     const material = fishMaterial(def.species);
     const P = positions.toAttribute();
     const W = velocities.toAttribute();
     material.positionNode = Fn(() => {
-      const forward = normalize(W.xyz.add(vec3(1e-5, 0, 0)));
+      // a fish climbs and dives at a shallow angle, body near level, however steeply the flock sends it
+      const level = length(W.xz).max(1e-4);
+      const forward = normalize(vec3(W.x.add(1e-5), clamp(W.y, level.mul(-0.55), level.mul(0.55)), W.z));
       const right = normalize(cross(forward, vec3(0, 1, 0)));
       const up = cross(right, forward);
       const size = hash(instanceIndex.add(int(7))).mul(0.36).add(0.82).mul(def.size);
@@ -265,6 +275,7 @@ export function createSchools({ renderer, scale = 1, senses = null }) {
         playerVel.value.copy(senses.player.velocity);
         calm.value = senses.player.calm;
         if (senses.turtle.present) turtle.value.copy(senses.turtle.position);
+        if (senses.predator.present) predator.value.copy(senses.predator.position);
         senses.shocks.forEach((s, i) => {
           shocks[i].at.value.set(s.at.x, s.at.y, s.at.z, s.start);
           shocks[i].strength.value = s.strength;

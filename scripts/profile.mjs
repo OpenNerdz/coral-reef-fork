@@ -22,12 +22,25 @@ await page.waitForFunction(() => document.body.classList.contains('ready'), null
 await page.evaluate((c) => { window.__worldTaste.setCamera(c); window.__reef.swimmer.release(); }, cam);
 await page.waitForTimeout(1500);
 
-const fps = (ms = 2500) => page.evaluate((ms) => new Promise((resolve) => {
-  let n = 0;
-  const start = performance.now();
-  const tick = (t) => { n++; if (t - start < ms) requestAnimationFrame(tick); else resolve(+(n * 1000 / (t - start)).toFixed(1)); };
-  requestAnimationFrame(tick);
-}), ms);
+// GPU-bound cost of a frame: step the world by hand and wait for the GPU to finish each one
+const cost = (frames = 120) => page.evaluate(async (frames) => {
+  const R = window.__reef;
+  const was = R.world.frozen;
+  R.freeze();
+  const queue = R.renderer.backend.device.queue;
+  for (let i = 0; i < 20; i++) R.advance(1 / 60);
+  await queue.onSubmittedWorkDone();
+  const times = [];
+  for (let i = 0; i < frames; i++) {
+    const t = performance.now();
+    R.advance(1 / 60);
+    await queue.onSubmittedWorkDone();
+    times.push(performance.now() - t);
+  }
+  R.world.frozen = was;
+  times.sort((a, b) => a - b);
+  return +times[times.length >> 1].toFixed(2);
+}, frames);
 
 // ---------- CPU ----------
 const cpu = await page.evaluate(() => new Promise((resolve) => {
@@ -59,8 +72,8 @@ const cpu = await page.evaluate(() => new Promise((resolve) => {
 console.log('[profile] CPU ms per frame', JSON.stringify(cpu));
 
 // ---------- the picture, one part off at a time ----------
-const base = await fps();
-console.log(`[profile] everything on: ${base} fps (${(1000 / base).toFixed(2)} ms)`);
+const base = await cost();
+console.log(`[profile] everything on: ${base} ms a frame (median, GPU finished)`);
 const toggles = {
   schools: ['R.schools.group.visible = false; R._u = R.schools.update; R.schools.update = () => {}', 'R.schools.group.visible = true; R.schools.update = R._u'],
   'schools drawn (compute kept)': ['R.schools.group.traverse((o) => { if (o.isMesh) o.count = 0; })', 'R.schools.group.traverse((o) => { if (o.isMesh) o.count = o.instanceMatrix.count; })'],
@@ -71,15 +84,15 @@ const toggles = {
   particles: ['R.particles.sprite.visible = false; R.scene.getObjectByName("snow").visible = false', 'R.particles.sprite.visible = true; R.scene.getObjectByName("snow").visible = true'],
   surface: ['R.surface.mesh.visible = false', 'R.surface.mesh.visible = true'],
   island: ['R.island.group.visible = false', 'R.island.group.visible = true'],
+  seabed: ['R.scene.getObjectByName("seabed").visible = false', 'R.scene.getObjectByName("seabed").visible = true'],
+  'sunbeams': ['R.post.beamStrength.value = 0; R._bs = Object.getOwnPropertyDescriptor(R.post.beamStrength, "value"); Object.defineProperty(R.post.beamStrength, "value", { get: () => 0, set: () => {}, configurable: true })', 'delete R.post.beamStrength.value; R.post.beamStrength.value = 1'],
   turtle: ['R.turtle.root.visible = false', 'R.turtle.root.visible = true'],
   anemones: ['R.anemones.mesh.visible = false', 'R.anemones.mesh.visible = true'],
 };
 for (const [name, [off, on]] of Object.entries(toggles)) {
   await page.evaluate((code) => { const R = window.__reef; eval(code); }, off);
-  // let any pipeline rebuild settle before counting frames
-  await page.waitForTimeout(1200);
-  const f = await fps();
+  const f = await cost();
   await page.evaluate((code) => { const R = window.__reef; eval(code); }, on);
-  console.log(`[profile] without ${name.padEnd(30)} ${f} fps, saves ${(1000 / base - 1000 / f).toFixed(2)} ms`);
+  console.log(`[profile] without ${name.padEnd(30)} ${f} ms, saves ${(base - f).toFixed(2)} ms`);
 }
 await bye(0);
