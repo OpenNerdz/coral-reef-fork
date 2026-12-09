@@ -112,6 +112,8 @@ export function createBoat({ mesh, swimmer, particles = null }) {
     get speed() { return speed; },
     get near() { return near(); },
     get riding() { return swimmer.mount === vehicle; },
+    /** On its way to you after a call (the HUD says so while it is). */
+    get coming() { return called; },
     on(listener) { listeners.push(listener); },
     board,
     /** Send for the boat: it motors over to wherever you are. */

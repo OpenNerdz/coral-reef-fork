@@ -179,6 +179,8 @@ export function createSwimmer({ camera, element, colonies, coralTop = coralHeigh
   const touches = new Map();
   element.addEventListener('pointerdown', (e) => {
     if (e.pointerType === 'mouse') return;
+    // no mouse events made up from the touch afterwards: they would ask for pointer lock on a phone
+    e.preventDefault();
     emit('gesture');
     release();
     const role = e.clientX < innerWidth * 0.45 && ![...touches.values()].some((t) => t.role === 'stick') ? 'stick' : 'look';

@@ -143,6 +143,8 @@ async function main() {
     camera.updateProjectionMatrix();
   };
   addEventListener('resize', resize);
+  // some phones report the old size on the turn itself; measure again once it has settled
+  screen.orientation?.addEventListener?.('change', () => setTimeout(resize, 250));
   resize();
 
   swimmer.setPose(CAMERAS.hero.position, CAMERAS.hero.target);
@@ -200,7 +202,8 @@ async function main() {
 
   // Hooks for the recorder and the test scripts.
   window.__reef = {
-    renderer, scene, camera, world, post, swimmer, boat, turtle, fishes, schools, particles, anemones, reef, lights, caustics, surface, island, systems, senses,
+    renderer, scene, camera, world, post, swimmer, boat, turtle, fishes, schools, particles, anemones, reef, lights, caustics, surface, island, systems, senses, audio,
+    quality: qualityName,
     freeze() { world.frozen = true; },
     advance(dt) { tick(dt); },
     setView(position, target) {

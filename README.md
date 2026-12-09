@@ -66,8 +66,13 @@ A push to `main` builds the site and publishes it to GitHub Pages
 | **N** or the chart button | The chart: every island, you and the boat |
 | **M** or the speaker button | Sound on and off |
 
-On a touch screen the left thumb swims (push all the way to go faster), the right thumb looks, and
-two round buttons go up and down. Touch was tested on an emulated phone, not on a real one.
+On a touch screen only what you can do right now is on screen. The left thumb steers wherever it
+lands (push the stick to its rim to go faster, run, or open the throttle) and the right thumb looks.
+Under water two buttons go up and down; afloat only down is left, to dive; on land a jump button takes
+their place. Beside the boat a **Board** button appears, and in it the same button says **Get out**
+while the stick drives. The one button in the corner opens the chart, which also holds **Call boat**
+and the sound switch. Portrait and landscape both work, and the page never scrolls or zooms. Touch was
+tested on an emulated phone (`node scripts/touch.mjs`), not on a real one.
 
 | URL option | Effect |
 |---|---|
@@ -221,7 +226,7 @@ the only one of these numbers that neither the display nor the browser gets in t
 
 There are two quality levels. Touch devices get the lower one: smaller shadows, fewer particles and
 fish, a thinner reef and fewer pixels. High-DPI screens are trimmed toward 2560×1440 worth of pixels
-(1600×900 on the lower level), never below 1x scale.
+(1280×720 on the lower level, so a phone held sideways draws at about 1.7x), never below 1x scale.
 
 ## What is not good enough yet
 
@@ -266,6 +271,7 @@ renderer. They were written for Windows. Install their browser once with
 | `node scripts/play.mjs` | Plays with real key presses: up, breach, float, dive, the reef |
 | `node scripts/perf.mjs` | Frame timing while swimming and above water |
 | `node scripts/walk.mjs` | Walks ashore, jumps, wades out, walks the jetty and takes the boat to another island, measuring each |
+| `node scripts/touch.mjs` | An emulated phone, both ways up, driven by real multi-touch: every control in every state, the layout against the notch, no scroll or zoom (`pnpm test`) |
 | `node scripts/react.mjs` | Plays fixed scenes and measures whether the fish reacted (`pnpm test`); `--shots` saves stills |
 | `node scripts/profile.mjs` | CPU time per system, then the frame rate with one part of the picture off at a time |
 | `node scripts/cpuprofile.mjs` | Which functions the main thread spends a frame in; `--load` profiles start-up |

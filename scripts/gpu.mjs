@@ -46,15 +46,17 @@ process.on('unhandledRejection', (e) => bye(1, e));
  * Full Chromium in new headless mode (the headless shell has no WebGPU). Playwright's default
  * --enable-unsafe-swiftshader is removed so a CPU fallback can never be silent.
  */
-export async function launch({ headed = false, width = 1920, height = 1080, dpr = 1, timeout = 600000 } = {}) {
+export async function launch({ headed = false, width = 1920, height = 1080, dpr = 1, timeout = 600000, mobile = false, autoplay = true } = {}) {
   setTimeout(() => bye(1, `watchdog: ${timeout} ms`), timeout).unref();
   browser = await chromium.launch({
     headless: !headed,
     channel: 'chromium',
-    args: GPU_ARGS,
+    // autoplay: false keeps the browser's own rule that sound waits for a gesture, for tests of that rule
+    args: autoplay ? GPU_ARGS : GPU_ARGS.filter((a) => !a.startsWith('--autoplay-policy')),
     ignoreDefaultArgs: ['--enable-unsafe-swiftshader'],
   });
-  const context = await browser.newContext({ viewport: { width, height }, deviceScaleFactor: dpr });
+  // mobile: an emulated phone (touch screen, mobile viewport rules), as scripts/touch.mjs uses
+  const context = await browser.newContext({ viewport: { width, height }, deviceScaleFactor: dpr, ...(mobile ? { isMobile: true, hasTouch: true } : {}) });
   const page = await context.newPage();
   return { browser, context, page };
 }
