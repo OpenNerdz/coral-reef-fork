@@ -1,487 +1,496 @@
-// The island's vegetation, in the layers a real Maldivian island has: a low hedge of sea lettuce and beach
-// heliotrope at the top of the beach, screw pines, a continuous rounded canopy of broadleaf trees behind, and
-// coconut palms leaning out over the sand toward the light or standing high above the canopy.
-// A few shapes of each kind are instanced many times (one draw each); far islets get cheaper shapes merged
-// into one mesh. Everything also leaves a list of shadow casters for the beach.
+// The islands' forests: every tree on every island, drawn at three levels of detail.
+//
+//   near  (tens of metres)   full shapes: bark, branches, leaf sprays, lianas; one draw per species
+//   mid   (to ~100 m)        trunk, limbs and leaf clumps; one draw per species
+//   far   (beyond)           a few clumps on a trunk, every island at once; one draw per group of alike shapes
+//
+// Where every tree stands is worked out at load from each island's own seed (trees-place.js), which also gives
+// the ground shadows and the trunks you walk into. The shapes and the leaf atlas are built in a worker
+// (trees-kit.js); the forest appears when they arrive, a moment after the rest of the world. The near and
+// middle lists are rebuilt from a grid when you have moved a few metres; the far layer never changes, its
+// shader just steps aside for trees that are closer than that. On the island you are on, a map of the canopy
+// (built a slice per frame) lets the shader put the understorey in shade with flecks of sun.
 import * as THREE from 'three/webgpu';
-import { rng, smooth } from '../core/noise.js';
-import { SUN_DIR } from '../core/config.js';
-import { PlantBuilder, REGION, plantMaterial, lin } from './foliage.js';
-import { coastline, beachWidth, placeAt } from './isle-shape.js';
+import { FLAGS } from '../core/config.js';
+import { SPECIES, shapeList, makeShape } from './trees-species.js';
+import { plantIsland, SUN_RUN } from './trees-place.js';
+import { buildKitData, farRep } from './trees-kit.js';
+import { ATLAS_SIZE, BARK_SIZE } from './trees-atlas.js';
+import { treeMaterial, treeUniforms, setCanopyTexture } from './trees-material.js';
 
-const V = (x = 0, y = 0, z = 0) => new THREE.Vector3(x, y, z);
-const UP = V(0, 1, 0);
+/** Base distances (m) where near detail ends and middle detail ends, scaled per species by SPECIES[].lod. */
+const NEAR = 30, MID = 105;
+/** Rebuild the near and middle lists after the eye has moved this far. */
+const STEP = 4;
+const PAD = STEP + 1;
+const GRID = 32;
 
-function randomDir(r) {
-  const z = r.range(-1, 1), a = r() * Math.PI * 2, s = Math.sqrt(1 - z * z);
-  return V(Math.cos(a) * s, z, Math.sin(a) * s);
+function geometryFrom(g, capacity) {
+  const geo = new THREE.InstancedBufferGeometry();
+  geo.setAttribute('position', new THREE.BufferAttribute(g.position, 3));
+  geo.setAttribute('normal', new THREE.BufferAttribute(g.normal, 3));
+  geo.setAttribute('uv', new THREE.BufferAttribute(g.uv, 2));
+  geo.setAttribute('aColor', new THREE.BufferAttribute(g.color, 4, true));
+  geo.setAttribute('aShade', new THREE.BufferAttribute(g.shade, 4, true));
+  geo.setAttribute('aCard', new THREE.BufferAttribute(g.card, 4));
+  geo.setIndex(new THREE.BufferAttribute(g.index, 1));
+  // static usage: three's WebGPU backend re-uploads dynamic buffers in full every frame
+  geo.setAttribute('iA', new THREE.InstancedBufferAttribute(new Float32Array(Math.max(1, capacity) * 4), 4));
+  geo.setAttribute('iB', new THREE.InstancedBufferAttribute(new Float32Array(Math.max(1, capacity) * 4), 4));
+  geo.instanceCount = 0;
+  geo.boundingSphere = new THREE.Sphere(new THREE.Vector3(), 1e6);
+  return geo;
+}
+
+function markRange(attr, count) {
+  attr.clearUpdateRanges();
+  attr.addUpdateRange(0, Math.max(1, count) * 4);
+  attr.needsUpdate = true;
+}
+
+/** Loads the kit in a worker, or builds it here where there is none. */
+function loadKit(onKit) {
+  const inPlace = () => onKit(buildKitData(), 'in place');
+  if (typeof Worker === 'undefined') { inPlace(); return; }
+  let worker;
+  try {
+    worker = new Worker(new URL('./trees-worker.js', import.meta.url), { type: 'module' });
+  } catch {
+    inPlace();
+    return;
+  }
+  worker.onmessage = (e) => {
+    worker.terminate();
+    if (e.data.error) {
+      console.warn('[forest] worker failed, building in place:', e.data.error);
+      inPlace();
+    } else onKit(e.data.kit, 'worker');
+  };
+  worker.onerror = (e) => {
+    e.preventDefault?.();
+    worker.terminate();
+    inPlace();
+  };
+  worker.postMessage({});
 }
 
 /**
- * A coconut palm leaning toward +x: a ringed trunk that leans at the foot and curves up toward the light,
- * a crown of arching fronds with drooping leaflets, a few hanging dead fronds and bunches of nuts.
+ * Every island's trees and shrubs.
+ *   group                      everything, to be added to the scene (hidden by the caller when under water)
+ *   update(dt, time, camera)   called every frame
+ *   casters(isle)              ground shadows for that island: { discs: [x, z, r, k][], lines: [x0, z0, x1, z1, half, k][] }
+ *   trunksNear(x, z, radius, out)  fills `out` with { x, z, r } for every trunk within `radius` (what you walk into)
  */
-function palm(seed, { height, lean, curve = 0.6, fronds = 24, dead = 1, nuts = 8, k = 7, sides = 7, segs = 12 }) {
-  const r = rng(seed);
-  const B = new PlantBuilder();
-  const pts = [V(0, -0.6, 0), V(0, 0, 0)];
-  const p = V();
-  const wob = r.range(-0.1, 0.1);
-  const dl = height / segs;
-  for (let i = 1; i <= segs; i++) {
-    const t = i / segs;
-    const a = lean * (1 - curve * t);
-    p.x += Math.sin(a) * dl;
-    p.y += Math.cos(a) * dl;
-    p.z += Math.sin(t * Math.PI * 1.4) * wob * dl;
-    pts.push(p.clone());
-  }
-  const n = pts.length;
-  B.tube(pts, (t) => 0.14 + 0.15 * Math.exp(-t * height / 0.75) + 0.025 * (1 - t), sides, lin('#b3a690'),
-    (t) => [0, 0.8 + 0.2 * smooth(0, 0.12, t) - 0.2 * smooth(0.85, 1, t)], -2);
-  const C = pts[n - 1].clone();
-  const Tt = pts[n - 1].clone().sub(pts[n - 2]).normalize();
-  // the fibrous boot where the fronds spring from
-  B.lump(C.clone().addScaledVector(Tt, -0.1), V(0.27, 0.42, 0.27), lin('#6a5a3e'), 0.55, { detail: 0 });
-
-  const crownLow = C.clone().addScaledVector(UP, -1.1);
-  const frondTips = [];
-  const total = fronds + dead;
-  for (let f = 0; f < total; f++) {
-    const isDead = f >= fronds;
-    const age = isDead ? 1 : f / Math.max(1, fronds - 1);
-    const phi = f * 2.39996 + r.range(-0.22, 0.22);
-    const dir = V(Math.cos(phi), 0, Math.sin(phi));
-    const elev = isDead ? r.range(-1.42, -1.12) : 1.0 - 1.6 * Math.pow(age, 0.85) + r.range(-0.12, 0.12);
-    const L = isDead ? r.range(3.0, 4.0) : (2.7 + 2.5 * Math.sin(Math.min(1, 0.2 + age * 1.2) * Math.PI / 2)) * r.range(0.9, 1.08);
-    const bendTotal = isDead ? 0.12 : 0.55 + 0.95 * age + r.range(-0.12, 0.12);
-    const P = [];
-    let q = C.clone().addScaledVector(dir, 0.14).addScaledVector(UP, 0.06);
-    for (let i = 0; i <= k; i++) {
-      P.push(q.clone());
-      const t = (i + 0.5) / k;
-      const ang = elev - bendTotal * Math.pow(t, 1.4);
-      q = q.clone().addScaledVector(dir, (Math.cos(ang) * L) / k).addScaledVector(UP, (Math.sin(ang) * L) / k);
-    }
-    frondTips.push(P[k]);
-    const leafLen = isDead ? 0.62 : 1.0 * r.range(0.9, 1.1);
-    const droop0 = isDead ? 1.25 : 0.5 + 0.4 * age + r.range(-0.08, 0.08);
-    const col = isDead
-      ? lin('#7a5c3c').lerp(lin('#a6875a'), r())
-      : lin('#4a7323').lerp(lin('#6a8e2c'), r()).lerp(lin('#97943a'), age * age * 0.3);
-    const region = isDead ? REGION.dead : REGION.frond;
-    const [u0, v0, du, dv] = region;
-    for (const side of [-1, 1]) {
-      const inner = [], outer = [], uin = [], uout = [], ns = [], sw = [], ao = [];
-      for (let i = 0; i <= k; i++) {
-        const t = i / k;
-        const T = P[Math.min(k, i + 1)].clone().sub(P[Math.max(0, i - 1)]).normalize();
-        const S0 = V().crossVectors(T, UP);
-        if (S0.lengthSq() < 1e-4) S0.crossVectors(dir, UP);
-        S0.normalize();
-        const N = V().crossVectors(S0, T).normalize(); // "up", square to the midrib
-        const S = S0.clone().multiplyScalar(side);
-        const droop = droop0 + 0.45 * t;
-        const D = S.clone().multiplyScalar(Math.cos(droop)).addScaledVector(N, -Math.sin(droop));
-        const len = leafLen * smooth(0.02, 0.2, t) * (1 - 0.62 * t * t);
-        inner.push(P[i].clone().addScaledVector(S, 0.02));
-        outer.push(P[i].clone().addScaledVector(D, len).addScaledVector(T, len * 0.3));
-        const u = u0 + (0.01 + t * 0.98) * du;
-        uin.push([u, v0 + dv * 0.003]);
-        uout.push([u, v0 + dv * 0.995]);
-        ns.push(P[i].clone().sub(crownLow).normalize().addScaledVector(UP, 0.3).normalize());
-        sw.push(Math.pow(t, 1.4) * (isDead ? 0.35 : 0.75 + 0.45 * age));
-        ao.push((0.5 + 0.5 * smooth(0, 0.5, t)) * (isDead ? 0.85 : 1 - 0.28 * age));
-      }
-      B.strip(inner, outer, uin, uout, ns, col, sw, ao);
-    }
-  }
-
-  // bunches of nuts tucked under the crown
-  const bunches = nuts > 0 ? 2 + (r() < 0.5 ? 1 : 0) : 0;
-  const nutCols = [lin('#6d8a2a'), lin('#9c9a32'), lin('#c09232'), lin('#7a5532')];
-  for (let b = 0; b < bunches; b++) {
-    const psi = r() * Math.PI * 2;
-    const col = r.pick(nutCols);
-    const count = Math.max(2, Math.round(nuts / bunches + r.range(-1, 1)));
-    for (let j = 0; j < count; j++) {
-      const a = psi + r.range(-0.45, 0.45);
-      const out = r.range(0.24, 0.42);
-      const at = C.clone().add(V(Math.cos(a) * out, r.range(-0.62, -0.3), Math.sin(a) * out));
-      const s = r.range(0.12, 0.15);
-      B.lump(at, V(s, s * 1.1, s), col, 0.75, { detail: 0, aoBottom: 0.4 });
-    }
-  }
-  return {
-    builder: B,
-    meta: { kind: 'palm', crown: C, radius: 4.2, trunk: pts.slice(1), tips: frondTips },
-  };
-}
-
-/**
- * A broadleaf crown: overlapping lobes, each a dark solid core wrapped in leaf cards, on a short trunk.
- * Also used, smaller and paler, for sea lettuce and beach heliotrope.
- */
-function crowned(seed, o) {
-  const {
-    height, spread, lobes, region, leaf, leafAlt, core, wood = lin('#5a4a3c'), cardSize, cards, detail = 1,
-    trunk = true, limbs = true, base = 0.34, flat = 0.66,
-  } = o;
-  const r = rng(seed);
-  const B = new PlantBuilder();
-  const crownBase = height * base;
-  const L = [];
-  const R0 = spread * r.range(0.3, 0.35);
-  L.push({ c: V(r.range(-0.3, 0.3), height - R0 * 0.82, r.range(-0.3, 0.3)), R: R0 });
-  for (let i = 1; i < lobes; i++) {
-    const a = (i / (lobes - 1)) * Math.PI * 2 + r.range(-0.4, 0.4);
-    const R = spread * r.range(0.25, 0.32);
-    const out = Math.max(0.2, spread * 0.5 - R * r.range(0.75, 1.0));
-    const h = Math.max(R * flat, crownBase + R * 0.7 + Math.max(0, height - crownBase - R * 1.5) * r.range(0.05, 0.5));
-    L.push({ c: V(Math.cos(a) * out, h, Math.sin(a) * out), R });
-  }
-  const centroid = L.reduce((acc, l) => acc.add(l.c), V()).multiplyScalar(1 / L.length);
-  centroid.y -= spread * 0.12;
-  if (trunk) {
-    const fork = V(r.range(-0.3, 0.3), crownBase, r.range(-0.3, 0.3));
-    const girth = Math.min(0.4, 0.08 + height * 0.028);
-    B.tube([V(0, -0.4, 0), V(0, 0.5, 0), fork.clone().setY(crownBase * 0.6).multiplyScalar(0.7), fork], (t) => girth * (1.15 - 0.45 * t), 6, wood, (t) => [0, 0.5 + 0.15 * t]);
-    if (limbs) {
-      for (const l of L.slice(1)) {
-        const end = l.c.clone().lerp(fork, 0.25);
-        const mid = fork.clone().lerp(end, 0.5).add(V(0, 0.4, 0));
-        B.tube([fork, mid, end], (t) => girth * (0.55 - 0.3 * t), 4, wood, () => [0.05, 0.4]);
-      }
-    }
-  }
-  L.forEach((l, i) => {
-    B.lump(l.c, V(l.R * 0.7, l.R * 0.62, l.R * 0.7), core, 0.6, { detail, normalFrom: centroid, aoBottom: 0.55, leafy: region, rough: 0.12, seed: seed + i });
-  });
-  const top = height;
-  for (const l of L) {
-    // enough cards to wrap the lobe about twice over, whatever its size
-    const n = Math.round(cards * (l.R / cardSize) ** 2);
-    for (let i = 0; i < n; i++) {
-      const d = randomDir(r);
-      d.y = d.y * 0.8 + 0.22;
-      d.normalize();
-      const depth = 0.8 + 0.22 * Math.sqrt(r());
-      const p = l.c.clone().addScaledVector(d, l.R * depth);
-      if (L.some((other) => other !== l && p.distanceTo(other.c) < other.R * 0.7)) continue;
-      const toCrown = p.clone().sub(centroid).normalize();
-      const nrm = d.clone().multiplyScalar(0.5).addScaledVector(toCrown, 0.5).addScaledVector(UP, 0.12).normalize();
-      const hf = Math.min(1, Math.max(0, (p.y - crownBase) / Math.max(0.5, top - crownBase)));
-      // dark inside and underneath, full light only on the outer, upper leaves
-      const ao = (0.45 + 0.55 * depth * depth) * (0.5 + 0.5 * smooth(-0.6, 0.7, d.y)) * (0.74 + 0.26 * hf);
-      const col = leaf.clone().lerp(leafAlt, r() * 0.6);
-      B.leafCard(p, nrm, cardSize * r.range(0.85, 1.15), region, r() * Math.PI * 2, col, 0.18 + 0.25 * r(), Math.min(1, ao), 0.9);
-    }
-  }
-  return {
-    builder: B,
-    meta: { kind: 'crown', centre: centroid.clone().setY(L.reduce((m, l) => m + l.c.y, 0) / L.length), radius: spread * 0.5, height, lobes: L },
-  };
-}
-
-/** A screw pine: stilt roots, a forked stem and tufts of long strap leaves spiralling at the branch ends. */
-function pandanus(seed, { height = 5, tufts = 3, leaves = 18, k = 4 } = {}) {
-  const r = rng(seed);
-  const B = new PlantBuilder();
-  const wood = lin('#7a6a55');
-  const lean = V(r.range(-0.6, 0.6), 0, r.range(-0.6, 0.6));
-  const knee = V(0, 1.3, 0).add(lean.clone().multiplyScalar(0.2));
-  for (let i = 0; i < 6; i++) {
-    const a = (i / 6) * Math.PI * 2 + r.range(-0.3, 0.3);
-    const foot = V(Math.cos(a) * r.range(0.6, 1.0), -0.2, Math.sin(a) * r.range(0.6, 1.0));
-    const mid = foot.clone().lerp(knee, 0.55).add(V(Math.cos(a) * 0.15, 0, Math.sin(a) * 0.15));
-    B.tube([foot, mid, knee], () => 0.045, 4, wood, () => [0, 0.55]);
-  }
-  const fork = knee.clone().add(V(0, height * 0.42, 0)).add(lean.clone().multiplyScalar(0.7));
-  B.tube([knee, knee.clone().lerp(fork, 0.5), fork], (t) => 0.12 - 0.03 * t, 5, wood, () => [0, 0.6], -2);
-  const strap = REGION.strap;
-  for (let tf = 0; tf < tufts; tf++) {
-    const a = (tf / tufts) * Math.PI * 2 + r.range(-0.5, 0.5);
-    const tip = fork.clone().add(V(Math.cos(a) * r.range(0.8, 1.5), r.range(0.8, 1.8), Math.sin(a) * r.range(0.8, 1.5)));
-    B.tube([fork, fork.clone().lerp(tip, 0.5).add(V(0, 0.2, 0)), tip], (t) => 0.08 - 0.03 * t, 4, wood, () => [0.05, 0.6], -2);
-    for (let i = 0; i < leaves; i++) {
-      const phi = i * 2.39996 + r.range(-0.2, 0.2);
-      const age = i / leaves;
-      const dir = V(Math.cos(phi), 0, Math.sin(phi));
-      const elev = 1.1 - 1.5 * age + r.range(-0.15, 0.15);
-      const len = r.range(1.3, 1.8);
-      const half = 0.075;
-      const side = V().crossVectors(dir, UP).normalize();
-      const inner = [], outer = [], uin = [], uout = [], ns = [], sw = [], ao = [];
-      let q = tip.clone();
-      for (let j = 0; j <= k; j++) {
-        const t = j / k;
-        // a shallow keel: the two halves of the strap tilt up from the midrib
-        inner.push(q.clone().addScaledVector(side, -half).addScaledVector(UP, 0.02));
-        outer.push(q.clone().addScaledVector(side, half).addScaledVector(UP, 0.02));
-        uin.push([strap[0] + t * strap[2] * 0.99, strap[1]]);
-        uout.push([strap[0] + t * strap[2] * 0.99, strap[1] + strap[3]]);
-        ns.push(q.clone().sub(tip).add(V(0, 0.6, 0)).normalize());
-        sw.push(t * t * 0.7);
-        ao.push(0.55 + 0.45 * t);
-        const ang = elev - 1.3 * t * t;
-        q = q.clone().addScaledVector(dir, (Math.cos(ang) * len) / k).addScaledVector(UP, (Math.sin(ang) * len) / k);
-      }
-      B.strip(inner, outer, uin, uout, ns, lin('#577a33').lerp(lin('#7f9a44'), r() * 0.7), sw, ao);
-    }
-  }
-  return { builder: B, meta: { kind: 'crown', centre: fork.clone().add(V(0, 1, 0)), radius: 2.2, height: fork.y + 2 } };
-}
-
-const LEAF = {
-  canopy: [lin('#355f21'), lin('#4d7a2a')],
-  canopyCore: lin('#2a4c1d'),
-  almond: [lin('#3f6a22'), lin('#6f8a2c')],
-  lettuce: [lin('#5a8a2c'), lin('#80a83e')],
-  lettuceCore: lin('#3c6426'),
-  heliotrope: [lin('#587a4e'), lin('#7a9270')],
-  heliotropeCore: lin('#45573e'),
-};
-
-let kits = {};
-/** The shapes, built once and shared by every island. */
-function kit(lite) {
-  const key = lite ? 'lite' : 'full';
-  if (kits[key]) return kits[key];
-  const out = { leaning: [], tall: [], trees: [], heliotrope: [], lettuce: [], pandanus: [] };
-  if (!lite) {
-    const lean = [[11, 0.62, 0.62], [9.5, 0.78, 0.7], [12.5, 0.48, 0.5], [10.5, 0.7, 0.8]];
-    lean.forEach(([height, l, curve], i) => out.leaning.push(palm(100 + i, { height, lean: l, curve, fronds: 24, dead: i % 2 ? 2 : 1, nuts: 9 })));
-    const tall = [[12.8, 0.14], [14.6, 0.08], [11.6, 0.22]];
-    tall.forEach(([height, l], i) => out.tall.push(palm(200 + i, { height, lean: l, curve: 0.3, fronds: 25, dead: i === 1 ? 0 : 2, nuts: 8 })));
-    const T = [
-      { height: 9.2, spread: 9.5, lobes: 5, region: REGION.broad, leaf: LEAF.almond },
-      { height: 8.4, spread: 8.5, lobes: 5, region: REGION.small, leaf: LEAF.canopy },
-      { height: 9.8, spread: 10.5, lobes: 6, region: REGION.small, leaf: LEAF.canopy },
-      { height: 7.6, spread: 8, lobes: 4, region: REGION.broad, leaf: LEAF.canopy },
-    ];
-    T.forEach((t, i) => out.trees.push(crowned(300 + i, { ...t, leaf: t.leaf[0], leafAlt: t.leaf[1], core: LEAF.canopyCore, cardSize: 2.3, cards: 17 })));
-    for (let i = 0; i < 2; i++) {
-      out.heliotrope.push(crowned(400 + i, { height: 4.2 + i * 0.8, spread: 4.6 + i * 0.6, lobes: 4, region: REGION.small, leaf: LEAF.heliotrope[0], leafAlt: LEAF.heliotrope[1], core: LEAF.heliotropeCore, wood: lin('#6e665c'), cardSize: 1.4, cards: 17, base: 0.3 }));
-    }
-    for (let i = 0; i < 3; i++) {
-      out.lettuce.push(crowned(500 + i, { height: 1.7 + i * 0.45, spread: 3.0 + i * 0.5, lobes: 3 + (i % 2), region: REGION.rosette, leaf: LEAF.lettuce[0], leafAlt: LEAF.lettuce[1], core: LEAF.lettuceCore, cardSize: 0.85, cards: 19, trunk: false, base: 0.15, flat: 0.55 }));
-    }
-    for (let i = 0; i < 2; i++) out.pandanus.push(pandanus(600 + i, { height: 4.5 + i * 1.2, tufts: 3 + i }));
-  } else {
-    out.leaning.push(palm(150, { height: 11, lean: 0.62, curve: 0.62, fronds: 15, dead: 1, nuts: 0, k: 3, sides: 5, segs: 5 }));
-    out.tall.push(palm(250, { height: 16, lean: 0.12, curve: 0.3, fronds: 16, dead: 1, nuts: 0, k: 3, sides: 5, segs: 5 }));
-    out.trees.push(crowned(350, { height: 10, spread: 9.5, lobes: 4, region: REGION.small, leaf: LEAF.canopy[0], leafAlt: LEAF.canopy[1], core: LEAF.canopyCore, cardSize: 3.2, cards: 11, detail: 0, limbs: false }));
-    out.trees.push(crowned(351, { height: 8.5, spread: 8, lobes: 3, region: REGION.broad, leaf: LEAF.almond[0], leafAlt: LEAF.almond[1], core: LEAF.canopyCore, cardSize: 3.0, cards: 11, detail: 0, limbs: false }));
-    out.lettuce.push(crowned(550, { height: 2.2, spread: 3.6, lobes: 3, region: REGION.rosette, leaf: LEAF.lettuce[0], leafAlt: LEAF.lettuce[1], core: LEAF.lettuceCore, cardSize: 1.6, cards: 11, trunk: false, base: 0.15, flat: 0.55, detail: 0 }));
-  }
-  for (const list of Object.values(out)) for (const v of list) v.geometry = lite ? null : v.builder.build();
-  kits[key] = out;
-  return out;
-}
-
-/** A loose Poisson-disc test on a hash grid. */
-class Spacing {
-  constructor(cell = 4) { this.cell = cell; this.map = new Map(); }
-  key(i, j) { return `${i},${j}`; }
-  ok(x, z, r) {
-    const ci = Math.floor(x / this.cell), cj = Math.floor(z / this.cell);
-    const reach = Math.ceil((r + 6) / this.cell);
-    for (let i = ci - reach; i <= ci + reach; i++) for (let j = cj - reach; j <= cj + reach; j++) {
-      for (const p of this.map.get(this.key(i, j)) ?? []) if (Math.hypot(p.x - x, p.z - z) < Math.max(r, p.r)) return false;
-    }
-    return true;
-  }
-  add(x, z, r) {
-    const k = this.key(Math.floor(x / this.cell), Math.floor(z / this.cell));
-    if (!this.map.has(k)) this.map.set(k, []);
-    this.map.get(k).push({ x, z, r });
-  }
-}
-
-const SUN_RUN = new THREE.Vector2(SUN_DIR.x / SUN_DIR.y, SUN_DIR.z / SUN_DIR.y);
-
-/**
- * Plants an island. `toward` (unit xz vector) is the side people see it from: the hedge and screw pines are
- * thinned on the far side, where only the canopy and palm crowns show over the top.
- * Returns { group, casters } — casters are ground shadows: { discs: [x, z, r, k][], lines: [x0, z0, x1, z1, half, k][] }.
- */
-export function growIsland(isle, { lite = false, toward = null, density = 1 } = {}) {
-  const r = rng(1000 + (isle.seed ?? 0) * 7);
-  const K = kit(lite);
-  const material = plantMaterial();
-  const items = []; // { shape, matrix, tint, scale }
-  const spacing = new Spacing(4);
-  const m = new THREE.Matrix4(), q = new THREE.Quaternion(), e = new THREE.Euler();
-  const front = (a) => (toward ? Math.cos(a) * toward.x + Math.sin(a) * toward.y : 1);
-
-  const put = (shape, x, y, z, yaw, scale, sy = 1, tint = 1, tilt = 0) => {
-    q.setFromEuler(e.set(r.range(-tilt, tilt), yaw, r.range(-tilt, tilt)));
-    m.compose(V(x, y, z), q, V(scale, scale * sy, scale));
-    items.push({ shape, matrix: m.clone(), tint: new THREE.Color(tint, tint, tint), scale });
-  };
-
-  const lineR = (a) => coastline(a, isle) - beachWidth(a, isle);
-  const walk = (stepFn, fn) => {
-    let a = r() * 0.3;
-    const end = a + Math.PI * 2;
-    while (a < end) {
-      fn(a);
-      a += stepFn() / Math.max(8, lineR(a));
-    }
-  };
-
-  // beach palms first: they lean out over the sand toward the light
-  walk(() => r.range(3.2, 7.5) / density, (a) => {
-    if (r() < 0.18) return;
-    const w = beachWidth(a, isle);
-    const s = w + r.range(-3.2, 2.2);
-    const at = placeAt(a, s, isle);
-    if (!spacing.ok(at.x, at.z, 2.2)) return;
-    spacing.add(at.x, at.z, 2.2);
-    const shape = r.pick(K.leaning);
-    put(shape, at.x, at.y - 0.15, at.z, -a + r.range(-0.6, 0.6), r.range(0.85, 1.15), r.range(0.9, 1.12));
-  });
-
-  // the hedge: sea lettuce right at the top of the beach, a second row behind, heliotrope among it
-  walk(() => r.range(1.7, 2.6) / density, (a) => {
-    const back = front(a) < -0.3;
-    if (back && r() < 0.35) return;
-    const w = beachWidth(a, isle);
-    for (const row of [0, 1]) {
-      if (row === 1 && r() < 0.35) continue;
-      const s = w + (row ? r.range(1.8, 4.5) : r.range(-1.4, 1.0));
-      const at = placeAt(a, s, isle);
-      const sc = row ? r.range(1.0, 1.5) : r.range(0.6, 1.2);
-      put(r.pick(K.lettuce), at.x, at.y - 0.15, at.z, r() * 7, sc, r.range(0.7, 1.15), r.range(0.86, 1.08));
-      spacing.add(at.x, at.z, 1.1);
-    }
-  });
-  if (K.heliotrope.length) {
-    walk(() => r.range(6, 12), (a) => {
-      if (front(a) < -0.3 && r() < 0.5) return;
-      const s = beachWidth(a, isle) + r.range(0.8, 4.2);
-      const at = placeAt(a, s, isle);
-      if (!spacing.ok(at.x, at.z, 2.0)) return;
-      spacing.add(at.x, at.z, 2.0);
-      put(r.pick(K.heliotrope), at.x, at.y - 0.1, at.z, r() * 7, r.range(0.85, 1.25), r.range(0.85, 1.1), r.range(0.9, 1.08));
-    });
-  }
-  if (K.pandanus.length) {
-    walk(() => r.range(9, 18), (a) => {
-      if (front(a) < -0.2) return;
-      const s = beachWidth(a, isle) + r.range(0.5, 6);
-      const at = placeAt(a, s, isle);
-      if (!spacing.ok(at.x, at.z, 2.2)) return;
-      spacing.add(at.x, at.z, 2.2);
-      put(r.pick(K.pandanus), at.x, at.y - 0.1, at.z, r() * 7, r.range(0.85, 1.2), 1, r.range(0.9, 1.05));
-    });
-  }
-
-  // interior: the broadleaf canopy, rising inland, with tall palms standing up through it
-  const tries = Math.round(isle.r * isle.r * 0.55 * density);
-  const area = [];
-  for (let i = 0; i < tries; i++) {
-    const a = r() * Math.PI * 2;
-    const edge = coastline(a, isle), w = beachWidth(a, isle);
-    const span = edge - w - 2;
-    if (span <= 0) continue;
-    const d = Math.sqrt(r()) * span;
-    area.push({ a, s: edge - d, w });
-  }
-  let tallCount = 0;
-  for (const { a, s, w } of area) {
-    const inland = s - w;
-    const at = placeAt(a, s, isle);
-    const tallPalm = r() < 0.2 && inland > 5;
-    if (tallPalm) {
-      if (!spacing.ok(at.x, at.z, 3.2)) continue;
-      spacing.add(at.x, at.z, 3.2);
-      tallCount++;
-      put(r.pick(K.tall), at.x, at.y - 0.15, at.z, -a + r.range(-1.2, 1.2), r.range(0.88, 1.08), r.range(0.88, 1.1));
-      continue;
-    }
-    const grow = 0.68 + 0.42 * smooth(0, 20, inland);
-    const rad = 3.0 * grow;
-    if (!spacing.ok(at.x, at.z, rad)) continue;
-    spacing.add(at.x, at.z, rad);
-    put(r.pick(K.trees), at.x, at.y - 0.1, at.z, r() * 7, grow * r.range(0.88, 1.1), r.range(0.85, 1.12), r.range(0.86, 1.08), 0.06);
-  }
-
-  // Sun exposure: crowns with taller crowns between them and the sun, or crowded by taller neighbours, are
-  // darker. Each item gets a world crown sphere for this and for the beach shadows.
-  const spheres = items.map((it) => {
-    const meta = it.shape.meta;
-    const c = (meta.kind === 'palm' ? meta.crown : meta.centre).clone().applyMatrix4(it.matrix);
-    return { c, R: meta.radius * it.scale, palm: meta.kind === 'palm' };
-  });
-  const sun = SUN_DIR.clone().normalize();
-  const tmp = V();
-  spheres.forEach((s, i) => {
-    const o = s.c.clone().addScaledVector(UP, s.R * 0.4);
-    let occ = 0, crowd = 0;
-    spheres.forEach((t, j) => {
-      if (i === j) return;
-      tmp.copy(t.c).sub(o);
-      const along = tmp.dot(sun);
-      if (along > 0) {
-        const perp = tmp.addScaledVector(sun, -along).length();
-        if (perp < t.R) occ += (t.palm ? 0.18 : 0.42) * (1 - perp / t.R);
-      }
-      const flat = Math.hypot(t.c.x - s.c.x, t.c.z - s.c.z);
-      if (flat < (s.R + t.R) * 0.9 && t.c.y > s.c.y + 0.5 && !t.palm) crowd += 0.12 * smooth(0.5, 4, t.c.y - s.c.y);
-    });
-    const exposure = Math.max(0.5, 1 - Math.min(0.5, occ) - Math.min(0.25, crowd));
-    if (!s.palm) items[i].tint.multiplyScalar(exposure);
-  });
-
-  // shadows on the sand: crowns as soft discs, palm trunks and fronds as strokes
-  const casters = { discs: [], lines: [] };
-  const groundY = 1.2;
-  const proj = (p) => [p.x - SUN_RUN.x * (p.y - groundY), p.z - SUN_RUN.y * (p.y - groundY)];
-  if (!lite) items.forEach((it, i) => {
-    const meta = it.shape.meta;
-    if (meta.kind === 'palm') {
-      const pts = meta.trunk.map((p) => proj(p.clone().applyMatrix4(it.matrix)));
-      for (let k = 1; k < pts.length; k++) casters.lines.push([...pts[k - 1], ...pts[k], 0.17 * it.scale, 0.75]);
-      const c = proj(meta.crown.clone().applyMatrix4(it.matrix));
-      for (const tip of meta.tips) {
-        const t = proj(tip.clone().applyMatrix4(it.matrix));
-        casters.lines.push([...c, ...t, 0.42 * it.scale, 0.5]);
-      }
-    } else {
-      const s = spheres[i];
-      const c = proj(s.c);
-      casters.discs.push([c[0], c[1], s.R * 0.92, 0.82]);
-    }
-  });
-
+export function createForest(islands, { home }) {
+  void home;
+  const t0 = performance.now();
   const group = new THREE.Group();
-  group.name = lite ? 'islet-plants' : 'island-plants';
-  if (!lite) {
-    // Nearest the viewer first, so the depth test throws away most of what is hidden behind: the hedge
-    // before the trees behind it, and within each mesh the instances on the near side of the island first.
-    const from = toward ? V(isle.x + toward.x * 150, 0, isle.z + toward.y * 150) : V(isle.x, 0, isle.z);
-    items.forEach((it) => { it.away = V().setFromMatrixPosition(it.matrix).setY(0).distanceTo(from); });
-    const byShape = new Map();
-    for (const kind of ['lettuce', 'heliotrope', 'pandanus', 'leaning', 'trees', 'tall']) for (const shape of K[kind]) byShape.set(shape, []);
-    for (const it of items) byShape.get(it.shape).push(it);
-    for (const [shape, list] of byShape) {
-      if (!list.length) continue;
-      list.sort((a, b) => a.away - b.away);
-      const mesh = new THREE.InstancedMesh(shape.geometry, material, list.length);
-      list.forEach((it, i) => { mesh.setMatrixAt(i, it.matrix); mesh.setColorAt(i, it.tint); });
-      mesh.computeBoundingSphere();
-      mesh.name = `plants-${shape.meta.kind}`;
-      group.add(mesh);
+  group.name = 'forest';
+
+  // ---- shapes (skeletons only) and planting
+  const list = shapeList();
+  const shapes = list.map((e) => ({ ...e, meta: makeShape(e).meta }));
+  const index = {};
+  shapes.forEach((s, i) => (index[s.species] ??= []).push(i));
+  const names = Object.keys(SPECIES);
+  const speciesId = Object.fromEntries(names.map((n, i) => [n, i]));
+  const tShapes = performance.now();
+  const planted = islands.map((isle) => plantIsland(isle, shapes, index));
+  const tPlant = performance.now();
+  const shadows = new Map(planted.map((p) => [p.isle, p.casters]));
+
+  // ---- all trees in one set of arrays
+  const total = planted.reduce((n, p) => n + p.count, 0);
+  const T = new Float32Array(total * 8);
+  const TS = new Uint16Array(total), TP = new Uint8Array(total);
+  {
+    let k = 0;
+    for (const p of planted) {
+      T.set(p.data, k * 8);
+      for (let i = 0; i < p.count; i++) { TS[k + i] = p.shape[i]; TP[k + i] = speciesId[shapes[p.shape[i]].species]; }
+      k += p.count;
     }
-  } else {
-    // far islets: everything in one mesh
-    const all = new PlantBuilder();
-    for (const it of items) all.append(it.shape.builder, it.matrix, it.tint);
-    const mesh = new THREE.Mesh(all.build(), material);
-    mesh.name = 'islet-plants';
-    group.add(mesh);
   }
-  group.userData.counts = { items: items.length, tallPalms: tallCount };
-  return { group, casters };
+  const perSpecies = new Int32Array(names.length);
+  for (let i = 0; i < total; i++) perSpecies[TP[i]]++;
+
+  // a grid over the world: which trees are in each 32 m cell
+  let gx0 = Infinity, gz0 = Infinity, gx1 = -Infinity, gz1 = -Infinity;
+  for (let i = 0; i < total; i++) {
+    const x = T[i * 8], z = T[i * 8 + 2];
+    if (x < gx0) gx0 = x; if (x > gx1) gx1 = x; if (z < gz0) gz0 = z; if (z > gz1) gz1 = z;
+  }
+  if (!total) { gx0 = gz0 = 0; gx1 = gz1 = 1; }
+  gx0 -= 1; gz0 -= 1;
+  const gw = Math.ceil((gx1 - gx0 + 2) / GRID), gh = Math.ceil((gz1 - gz0 + 2) / GRID);
+  const cellStart = new Int32Array(gw * gh + 1);
+  const cellOf = (x, z) => Math.min(gh - 1, Math.max(0, Math.floor((z - gz0) / GRID))) * gw + Math.min(gw - 1, Math.max(0, Math.floor((x - gx0) / GRID)));
+  for (let i = 0; i < total; i++) cellStart[cellOf(T[i * 8], T[i * 8 + 2]) + 1]++;
+  for (let c = 0; c < gw * gh; c++) cellStart[c + 1] += cellStart[c];
+  const cellItems = new Int32Array(total);
+  {
+    const fill = cellStart.slice(0, gw * gh);
+    for (let i = 0; i < total; i++) cellItems[fill[cellOf(T[i * 8], T[i * 8 + 2])]++] = i;
+  }
+
+  // trunks, in a finer grid of their own, for walking
+  const TR = [];
+  for (const p of planted) for (let k = 0; k < p.trunks.length; k++) TR.push(p.trunks[k]);
+  const nTrunks = TR.length / 3;
+  const TCELL = 8;
+  const tw = Math.ceil((gx1 - gx0 + 2) / TCELL) + 1, th = Math.ceil((gz1 - gz0 + 2) / TCELL) + 1;
+  const tStart = new Int32Array(tw * th + 1);
+  const tCell = (x, z) => Math.min(th - 1, Math.max(0, Math.floor((z - gz0) / TCELL))) * tw + Math.min(tw - 1, Math.max(0, Math.floor((x - gx0) / TCELL)));
+  for (let k = 0; k < nTrunks; k++) tStart[tCell(TR[k * 3], TR[k * 3 + 1]) + 1]++;
+  for (let c = 0; c < tw * th; c++) tStart[c + 1] += tStart[c];
+  const trunkX = new Float32Array(nTrunks), trunkZ = new Float32Array(nTrunks), trunkR = new Float32Array(nTrunks);
+  let maxTrunk = 0;
+  {
+    const fill = tStart.slice(0, tw * th);
+    for (let k = 0; k < nTrunks; k++) {
+      const j = fill[tCell(TR[k * 3], TR[k * 3 + 1])]++;
+      trunkX[j] = TR[k * 3]; trunkZ[j] = TR[k * 3 + 1]; trunkR[j] = TR[k * 3 + 2];
+      maxTrunk = Math.max(maxTrunk, TR[k * 3 + 2]);
+    }
+  }
+
+  // ---- per-species LOD settings
+  const variantsOf = names.map((n) => index[n]);
+  const bands = names.map((n) => {
+    const def = SPECIES[n];
+    const H = variantsOf[speciesId[n]].reduce((h, si) => h + shapes[si].meta.height, 0) / variantsOf[speciesId[n]].length;
+    const palmy = shapes[variantsOf[speciesId[n]][0]].meta.palm ? 1.6 : 1;
+    const sway = Math.min(0.55, Math.max(0.1, (0.06 + 0.012 * H) * palmy));
+    return new THREE.Vector4(NEAR * def.lod, MID * def.lod, sway, def.far ? 1 : 0);
+  });
+  const reachMax = Math.max(...bands.map((b) => b.y)) * 1.15 + PAD;
+
+  // ---- meshes, once the kit is here
+  const lists = []; // per species: { near: {mesh, iA, iB, n}, mid: {...} }
+  let ready = false;
+  let kitMs = 0;
+  const textures = {};
+  const placeholder = new THREE.DataTexture(new Uint8Array([0, 0, 0, 0]), 1, 1);
+  placeholder.needsUpdate = true;
+
+  function onKit(kit, where) {
+    const tk = performance.now();
+    const atlas = new THREE.DataTexture(kit.atlas[0].data, ATLAS_SIZE, ATLAS_SIZE, THREE.RGBAFormat, THREE.UnsignedByteType);
+    atlas.mipmaps = kit.atlas;
+    atlas.generateMipmaps = false;
+    atlas.magFilter = THREE.LinearFilter;
+    atlas.minFilter = THREE.LinearMipmapLinearFilter;
+    atlas.anisotropy = 2;
+    atlas.colorSpace = THREE.NoColorSpace;
+    atlas.needsUpdate = true;
+    const bark = new THREE.DataTexture(kit.bark.data, BARK_SIZE, BARK_SIZE, THREE.RGBAFormat, THREE.UnsignedByteType);
+    bark.wrapS = bark.wrapT = THREE.RepeatWrapping;
+    bark.generateMipmaps = true;
+    bark.magFilter = THREE.LinearFilter;
+    bark.minFilter = THREE.LinearMipmapLinearFilter;
+    bark.anisotropy = 2;
+    bark.colorSpace = THREE.NoColorSpace;
+    bark.needsUpdate = true;
+    textures.atlas = atlas; textures.bark = bark;
+    const mats = [0, 1, 2].map((l) => treeMaterial(l, { atlas, bark, placeholder }));
+
+    names.forEach((name, s) => {
+      const k = kit.species[name];
+      const cap = perSpecies[s];
+      const entry = { near: null, mid: null };
+      for (const [lvl, key] of [[0, 'near'], [1, 'mid']]) {
+        const geo = geometryFrom(k[key], cap);
+        const mesh = new THREE.Mesh(geo, mats[lvl]);
+        mesh.name = `trees-${name}-${key}`;
+        mesh.frustumCulled = false;
+        mesh.userData.band = bands[s];
+        mesh.renderOrder = lvl === 0 ? -30 : -20;
+        mesh.visible = false;
+        mesh.matrixAutoUpdate = false;
+        group.add(mesh);
+        entry[key] = { mesh, geo, iA: geo.attributes.iA, iB: geo.attributes.iB, n: 0, perVariant: k[key].perVariant };
+      }
+      lists[s] = entry;
+      // far: every tree of the species on every island, standing in as the representative of its group
+      if (!SPECIES[name].far) return;
+      const groups = new Map();
+      for (let i = 0; i < total; i++) {
+        if (TP[i] !== s) continue;
+        const si = TS[i];
+        const rep = farRep(name, shapes[si].variant);
+        if (!groups.has(rep)) groups.set(rep, []);
+        groups.get(rep).push(i);
+      }
+      for (const [rep, items] of groups) {
+        const g = k.far[rep];
+        if (!g) continue;
+        const repMeta = shapes[variantsOf[s][rep]].meta;
+        const geo = geometryFrom(g, items.length);
+        const A = geo.attributes.iA.array, B = geo.attributes.iB.array;
+        items.forEach((i, j) => {
+          const meta = shapes[TS[i]].meta;
+          const ky = meta.height / repMeta.height, kx = Math.min(1.4, Math.max(0.7, meta.reach / Math.max(0.5, repMeta.reach)));
+          A[j * 4] = T[i * 8]; A[j * 4 + 1] = T[i * 8 + 1]; A[j * 4 + 2] = T[i * 8 + 2]; A[j * 4 + 3] = T[i * 8 + 3];
+          B[j * 4] = T[i * 8 + 4] * kx; B[j * 4 + 1] = T[i * 8 + 5] * ky; B[j * 4 + 2] = T[i * 8 + 6]; B[j * 4 + 3] = rep + T[i * 8 + 7] * 0.999;
+        });
+        geo.instanceCount = items.length;
+        const mesh = new THREE.Mesh(geo, mats[2]);
+        mesh.name = `trees-${name}-far${rep}`;
+        mesh.frustumCulled = false;
+        mesh.userData.band = bands[s];
+        mesh.renderOrder = -10;
+        mesh.matrixAutoUpdate = false;
+        group.add(mesh);
+      }
+    });
+    ready = true;
+    last.set(1e9, 0, 0);
+    kitMs = performance.now() - tk;
+    if (FLAGS.debug) console.log(`[forest] kit ${JSON.stringify(kit.ms)} ms (${where}), meshes ${kitMs.toFixed(1)} ms`);
+  }
+
+  // ---- the near and middle lists
+  const last = new THREE.Vector3(1e9, 0, 0);
+  const counts = { near: new Int32Array(names.length), mid: new Int32Array(names.length) };
+  let rebuildMs = 0, rebuilds = 0;
+  function rebuild(cx, cz) {
+    const ts = performance.now();
+    counts.near.fill(0); counts.mid.fill(0);
+    const c0 = Math.max(0, Math.floor((cx - reachMax - gx0) / GRID)), c1 = Math.min(gw - 1, Math.floor((cx + reachMax - gx0) / GRID));
+    const r0 = Math.max(0, Math.floor((cz - reachMax - gz0) / GRID)), r1 = Math.min(gh - 1, Math.floor((cz + reachMax - gz0) / GRID));
+    for (let rz = r0; rz <= r1; rz++) {
+      for (let cxI = c0; cxI <= c1; cxI++) {
+        const c = rz * gw + cxI;
+        for (let q = cellStart[c]; q < cellStart[c + 1]; q++) {
+          const i = cellItems[q];
+          const o = i * 8;
+          const dx = T[o] - cx, dz = T[o + 2] - cz;
+          const d = Math.sqrt(dx * dx + dz * dz) / (0.65 + 0.35 * T[o + 5]);
+          const s = TP[i];
+          const b = bands[s];
+          if (d > b.y + PAD) continue;
+          const variant = shapes[TS[i]].variant;
+          const seed = variant + T[o + 7] * 0.999;
+          if (d < b.x + PAD) {
+            const L = lists[s].near;
+            const j = counts.near[s]++;
+            const A = L.iA.array, B = L.iB.array;
+            A[j * 4] = T[o]; A[j * 4 + 1] = T[o + 1]; A[j * 4 + 2] = T[o + 2]; A[j * 4 + 3] = T[o + 3];
+            B[j * 4] = T[o + 4]; B[j * 4 + 1] = T[o + 5]; B[j * 4 + 2] = T[o + 6]; B[j * 4 + 3] = seed;
+          }
+          if (d > b.x * 0.84 - PAD) {
+            const L = lists[s].mid;
+            const j = counts.mid[s]++;
+            const A = L.iA.array, B = L.iB.array;
+            A[j * 4] = T[o]; A[j * 4 + 1] = T[o + 1]; A[j * 4 + 2] = T[o + 2]; A[j * 4 + 3] = T[o + 3];
+            B[j * 4] = T[o + 4]; B[j * 4 + 1] = T[o + 5]; B[j * 4 + 2] = T[o + 6]; B[j * 4 + 3] = seed;
+          }
+        }
+      }
+    }
+    for (let s = 0; s < names.length; s++) {
+      for (const key of ['near', 'mid']) {
+        const L = lists[s][key];
+        const n = counts[key][s];
+        if (n > 0 || L.n > 0) {
+          L.geo.instanceCount = n;
+          if (n > 0) { markRange(L.iA, n); markRange(L.iB, n); }
+        }
+        L.n = n;
+        L.mesh.visible = n > 0;
+      }
+    }
+    rebuildMs += performance.now() - ts;
+    rebuilds++;
+  }
+
+  // ---- canopy light maps, one island at a time
+  const maps = new Map(); // isle -> { texture, rect, done }
+  let job = null, current = null, mapFade = 0;
+  function startMap(p) {
+    const crowns = p.crowns;
+    const n = crowns.length / 6;
+    let x0 = Infinity, z0 = Infinity, x1 = -Infinity, z1 = -Infinity;
+    for (let i = 0; i < n; i++) {
+      const x = crowns[i * 6], y = crowns[i * 6 + 1], z = crowns[i * 6 + 2], R = crowns[i * 6 + 3];
+      for (const [px, pz] of [[x, z], [x - SUN_RUN[0] * y, z - SUN_RUN[1] * y]]) {
+        x0 = Math.min(x0, px - R); x1 = Math.max(x1, px + R); z0 = Math.min(z0, pz - R); z1 = Math.max(z1, pz + R);
+      }
+    }
+    if (!n) return null;
+    x0 -= 4; z0 -= 4; x1 += 4; z1 += 4;
+    const size = Math.max(x1 - x0, z1 - z0);
+    const res = Math.min(768, Math.max(64, Math.ceil(size / 1.0)));
+    const texel = size / res;
+    const sun = new Float32Array(res * res), entry = new Float32Array(res * res), cover = new Float32Array(res * res), top = new Float32Array(res * res);
+    const stamp = (cx, cz, R, k, height, ry, cov, hi) => {
+      const i0 = Math.max(0, Math.floor((cx - R - x0) / texel)), i1 = Math.min(res - 1, Math.ceil((cx + R - x0) / texel));
+      const j0 = Math.max(0, Math.floor((cz - R - z0) / texel)), j1 = Math.min(res - 1, Math.ceil((cz + R - z0) / texel));
+      for (let j = j0; j <= j1; j++) {
+        const wz = z0 + (j + 0.5) * texel - cz;
+        for (let i = i0; i <= i1; i++) {
+          const wx = x0 + (i + 0.5) * texel - cx;
+          const rho2 = (wx * wx + wz * wz) / (R * R);
+          if (rho2 >= 1) continue;
+          const rho = Math.sqrt(rho2);
+          const e = rho < 0.6 ? 1 : 1 - (rho - 0.6) / 0.4;
+          const c = k * e * e * (3 - 2 * e);
+          const q = j * res + i;
+          cov[q] = 1 - (1 - cov[q]) * (1 - c);
+          if (c > 0.05) hi[q] = Math.max(hi[q], height + ry * Math.sqrt(1 - rho2) * 0.85);
+        }
+      }
+    };
+    let i = 0, row = 0;
+    const data = new Uint8Array(res * res * 4);
+    return {
+      isle: p.isle,
+      /** Works for about `ms` milliseconds; returns the map when it is done. */
+      step(ms) {
+        const until = performance.now() + ms;
+        while (i < n) {
+          const end = Math.min(n, i + 16);
+          for (; i < end; i++) {
+            const x = crowns[i * 6], y = crowns[i * 6 + 1], z = crowns[i * 6 + 2], R = crowns[i * 6 + 3], Ry = crowns[i * 6 + 4], k = crowns[i * 6 + 5];
+            stamp(x - SUN_RUN[0] * y, z - SUN_RUN[1] * y, R * 1.05, k, y, Ry, sun, entry);
+            stamp(x, z, R, k, y, Ry, cover, top);
+          }
+          if (performance.now() > until) return null;
+        }
+        while (row < res) {
+          const q1 = Math.min(res, row + 32) * res;
+          for (let q = row * res; q < q1; q++) {
+            data[q * 4] = Math.round(Math.min(1, sun[q]) * 255);
+            data[q * 4 + 1] = Math.round(Math.min(1, entry[q] / 80) * 255);
+            data[q * 4 + 2] = Math.round(Math.min(1, cover[q]) * 255);
+            data[q * 4 + 3] = Math.round(Math.min(1, top[q] / 80) * 255);
+          }
+          row = Math.min(res, row + 32);
+          if (performance.now() > until) return null;
+        }
+        const tex = new THREE.DataTexture(data, res, res, THREE.RGBAFormat, THREE.UnsignedByteType);
+        tex.magFilter = THREE.LinearFilter;
+        tex.minFilter = THREE.LinearFilter;
+        tex.generateMipmaps = false;
+        tex.colorSpace = THREE.NoColorSpace;
+        tex.needsUpdate = true;
+        return { texture: tex, rect: new THREE.Vector4(x0, z0, 1 / size, 1 / size) };
+      },
+    };
+  }
+  const plantedOf = new Map(planted.map((p) => [p.isle, p]));
+  function islandFor(x, z) {
+    let best = null, bd = Infinity;
+    for (const isle of islands) {
+      const d = Math.hypot(x - isle.x, z - isle.z) - isle.r * 1.4;
+      if (d < 90 && d < bd && plantedOf.get(isle)?.count) { bd = d; best = isle; }
+    }
+    return best;
+  }
+
+  const tEnd = performance.now();
+  const loadMs = { shapes: tShapes - t0, plant: tPlant - tShapes, rest: tEnd - tPlant };
+  if (FLAGS.debug) console.log(`[forest] ${total} trees, ${nTrunks} trunks; shapes ${loadMs.shapes.toFixed(1)} ms, planting ${loadMs.plant.toFixed(1)} ms, grids ${loadMs.rest.toFixed(1)} ms`);
+  loadKit(onKit);
+
+  let cpu = 0, frames = 0, cpuMax = 0;
+  const pool = [];
+  return {
+    group,
+    get ready() { return ready; },
+    update(dt, time, camera) {
+      if (!ready) return;
+      const ts = performance.now();
+      const p = camera.position;
+      if ((p.x - last.x) ** 2 + (p.z - last.z) ** 2 > STEP * STEP) {
+        last.copy(p);
+        rebuild(p.x, p.z);
+      }
+      // the canopy map of the island you are on, made a slice at a time
+      const isle = islandFor(p.x, p.z);
+      if (isle !== current) {
+        // fade the old one out before swapping
+        mapFade = Math.max(0, mapFade - dt * 3);
+        if (mapFade <= 0) {
+          current = isle;
+          const m = isle && maps.get(isle);
+          if (m) { setCanopyTexture(m.texture); treeUniforms.canopyRect.value.copy(m.rect); }
+          if (isle && !m && (!job || job.isle !== isle)) job = startMap(plantedOf.get(isle));
+        }
+      } else if (current) {
+        if (!maps.has(current) && job && job.isle === current) {
+          const out = job.step(1.2);
+          if (out) {
+            maps.set(current, out);
+            job = null;
+            setCanopyTexture(out.texture);
+            treeUniforms.canopyRect.value.copy(out.rect);
+          }
+        }
+        if (maps.has(current)) mapFade = Math.min(1, mapFade + dt * 2);
+      }
+      treeUniforms.canopyOn.value = mapFade;
+      const spent = performance.now() - ts;
+      cpu += spent;
+      if (spent > cpuMax) cpuMax = spent;
+      frames++;
+    },
+    casters: (isle) => {
+      const c = shadows.get(isle);
+      return c && (c.discs.length || c.lines.length) ? c : null;
+    },
+    trunksNear(x, z, radius, out) {
+      let n = 0;
+      const reach = radius + maxTrunk;
+      const i0 = Math.max(0, Math.floor((x - reach - gx0) / TCELL)), i1 = Math.min(tw - 1, Math.floor((x + reach - gx0) / TCELL));
+      const j0 = Math.max(0, Math.floor((z - reach - gz0) / TCELL)), j1 = Math.min(th - 1, Math.floor((z + reach - gz0) / TCELL));
+      for (let j = j0; j <= j1; j++) {
+        for (let i = i0; i <= i1; i++) {
+          const c = j * tw + i;
+          for (let k = tStart[c]; k < tStart[c + 1]; k++) {
+            const dx = trunkX[k] - x, dz = trunkZ[k] - z, rr = radius + trunkR[k];
+            if (dx * dx + dz * dz > rr * rr) continue;
+            // our own objects, never whatever the caller left in `out` (it pushes rocks and walls after us)
+            let o = pool[n];
+            if (!o) pool[n] = o = { x: 0, z: 0, r: 0 };
+            o.x = trunkX[k]; o.z = trunkZ[k]; o.r = trunkR[k];
+            out[n++] = o;
+          }
+        }
+      }
+      out.length = n;
+      return out;
+    },
+    /** For tests and tuning. */
+    stats() {
+      const bySpecies = {};
+      for (let i = 0; i < total; i++) bySpecies[names[TP[i]]] = (bySpecies[names[TP[i]]] ?? 0) + 1;
+      return { trees: total, trunks: nTrunks, load: loadMs, kitMs, bySpecies, perIsland: planted.map((p) => p.count) };
+    },
+    /** Triangles really drawn (each tree's own shape only, as the shader collapses the rest) and draws. */
+    drawn() {
+      let tris = 0, submitted = 0, draws = 0;
+      group.traverseVisible((o) => {
+        if (!o.isMesh || !o.geometry.instanceCount) return;
+        draws++;
+        submitted += (o.geometry.index.count / 3) * o.geometry.instanceCount;
+      });
+      for (const L of lists) {
+        if (!L) continue;
+        for (const key of ['near', 'mid']) {
+          const e = L[key];
+          for (let j = 0; j < e.n; j++) tris += e.perVariant[Math.floor(e.iB.array[j * 4 + 3])] ?? 0;
+        }
+      }
+      group.traverseVisible((o) => {
+        if (o.isMesh && /-far/.test(o.name)) tris += (o.geometry.index.count / 3) * o.geometry.instanceCount;
+      });
+      return { draws, submitted, tris };
+    },
+    cpuStats() {
+      const out = { frames, avgMs: frames ? cpu / frames : 0, maxMs: cpuMax, rebuilds, rebuildMs: rebuilds ? rebuildMs / rebuilds : 0 };
+      cpu = 0; frames = 0; rebuilds = 0; rebuildMs = 0; cpuMax = 0;
+      return out;
+    },
+  };
 }

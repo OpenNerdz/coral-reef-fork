@@ -2,12 +2,13 @@
 import { createSoundscape } from './soundscape.js';
 import { waveHeight } from '../world/waves.js';
 import { clamp } from '../core/noise.js';
+import { landAt } from '../world/archipelago.js';
 
 export function createLiveAudio({ swimmer, camera, fishes }) {
   let ctx = null, sound = null;
   let muted = false;
   try { muted = localStorage.getItem('coral-reef:muted') === '1'; } catch { /* private mode */ }
-  let kick = 0;
+  let kick = 0, woodsIn = 0, sinceLand = 1;
 
   function start() {
     if (muted) return;
@@ -32,6 +33,8 @@ export function createLiveAudio({ swimmer, camera, fishes }) {
     else if (type === 'splashdown') sound.events.splashdown(t, data.speed / 2.5);
     else if (type === 'dive') sound.events.dive(t);
     else if (type === 'breath') sound.events.breath(t);
+    else if (type === 'step') sound.events.step(t, data.wet ? 'water' : woodsIn > 0.25 ? 'leaves' : 'sand', data.run ? 0.9 : 0.6);
+    else if (type === 'landed') sound.events.step(t, data.wet ? 'water' : woodsIn > 0.25 ? 'leaves' : 'sand', clamp(data.speed / 5, 0.5, 1.3));
   });
   // browsers that only unlock audio on pointer or key release
   for (const name of ['pointerup', 'keydown', 'touchend']) addEventListener(name, () => { if (ctx?.state === 'suspended' && !muted) ctx.resume(); });
@@ -62,7 +65,14 @@ export function createLiveAudio({ swimmer, camera, fishes }) {
       sound.schedule(t + 1.6);
       const under = camera.position.y < waveHeight(camera.position.x, camera.position.z, time) ? 1 : 0;
       const speed = swimmer.velocity.length();
-      sound.setState(t, under, speed);
+      // how far in under the trees you are, looked up a few times a second
+      sinceLand += dt;
+      if (sinceLand > 0.25) {
+        sinceLand = 0;
+        const g = swimmer.state === 'land' ? landAt(camera.position.x, camera.position.z) : null;
+        woodsIn = g ? clamp((g.s - g.w + 2) / 14) : 0;
+      }
+      sound.setState(t, under, speed, 0.06, woodsIn, swimmer.mount ? swimmer.mount.speed : -1);
       if (under && speed > 0.7) {
         kick -= dt;
         if (kick <= 0) {

@@ -19,8 +19,10 @@ import { createMarineSnow, createParticlePool } from './fx/particles.js';
 import { createIsland } from './world/island.js';
 import { waveHeight } from './world/waves.js';
 import { CAMERAS } from './world/cameras.js';
+import { HOME } from './world/layout.js';
 import { createSwimmer, coralHeights } from './play/swimmer.js';
 import { createBreach } from './play/breach.js';
+import { createBoat } from './play/boat.js';
 import { createLiveAudio } from './audio/live.js';
 import { createHud } from './ui/hud.js';
 
@@ -105,16 +107,30 @@ async function main() {
   scene.add(surface.mesh);
   systems.push(surface);
 
+  const reefOnly = new Set([reef, schools, turtle, fishes]);
+  const reefLife = [reef.group, schools.group, turtle.root, fishes.group, anemones.mesh].map((object) => ({ object, on: true }));
+
   const post = createPost({
     renderer, scene, camera, causticTexture: caustics.texture, beamSteps: quality.beamSteps, samples: quality.msaa,
     show: FLAGS.show,
   });
 
-  const swimmer = createSwimmer({ camera, element: canvas, coralTop });
+  // what you cannot walk through: trunks from the forest, boulders and logs from the undergrowth
+  const rocks = [];
+  const obstacles = (x, z, radius, out) => {
+    island.forest.trunksNear(x, z, radius, out);
+    island.undergrowth.blockersNear(x, z, radius, rocks);
+    for (const b of rocks) out.push(b);
+    island.wallsNear(x, z, radius, out);
+    return out;
+  };
+  const swimmer = createSwimmer({ camera, element: canvas, coralTop, obstacles, platform: island.deckAt });
   senses.listen(swimmer);
+  const boat = createBoat({ mesh: island.boat, swimmer, particles });
+  systems.push(boat);
   const breach = createBreach({ swimmer, particles, post, renderer, camera, world });
   const audio = createLiveAudio({ swimmer, camera, fishes });
-  if (FLAGS.hud) createHud({ swimmer, audio });
+  if (FLAGS.hud) createHud({ swimmer, audio, boat });
 
   let baseFov = 62;
   const resize = () => {
@@ -146,7 +162,11 @@ async function main() {
     // you move first: the fish, the turtle and the culling all react to where you are
     swimmer.update(dt, world.time, baseFov);
     senses.update(dt, world.time, camera, swimmer, turtle);
-    for (const s of systems) s.update(dt, world.time, camera);
+    // The reef and everything that lives on it stop when you are too far off to see any of it: a walk in
+    // the hills of another island should not pay for a thousand fish.
+    const atReef = Math.hypot(camera.position.x - HOME.x, camera.position.z - HOME.z) < 330;
+    if (atReef !== reefLife[0].on) for (const s of reefLife) { s.on = atReef; s.object.visible = atReef; }
+    for (const s of systems) if (atReef || !reefOnly.has(s)) s.update(dt, world.time, camera);
     breach.update(dt, world.time);
     audio.update(dt, world.time);
     lights.update(camera);
@@ -180,7 +200,7 @@ async function main() {
 
   // Hooks for the recorder and the test scripts.
   window.__reef = {
-    renderer, scene, camera, world, post, swimmer, turtle, fishes, schools, particles, anemones, reef, lights, caustics, surface, island, systems, senses,
+    renderer, scene, camera, world, post, swimmer, boat, turtle, fishes, schools, particles, anemones, reef, lights, caustics, surface, island, systems, senses,
     freeze() { world.frozen = true; },
     advance(dt) { tick(dt); },
     setView(position, target) {

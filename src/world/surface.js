@@ -12,7 +12,8 @@ import { uniforms, waterColor } from '../render/optics.js';
 import { makeRippleTexture } from '../render/textures.js';
 import { waveNode, waveHeightNode } from './waves.js';
 import { skyColor } from './sky.js';
-import { seabed, reefness } from './layout.js';
+import { seabed, reefness, HOME, DEEP } from './layout.js';
+import { ISLANDS, floorAt, WORLD_RADIUS } from './archipelago.js';
 
 const MAP = { x0: -150, z0: -180, size: 290, res: 448 };
 
@@ -36,6 +37,34 @@ export function makeReefMap() {
   }
   const t = new THREE.DataTexture(data, res, res, THREE.RGBAFormat);
   t.colorSpace = THREE.SRGBColorSpace;
+  t.magFilter = THREE.LinearFilter;
+  t.minFilter = THREE.LinearMipmapLinearFilter;
+  t.generateMipmaps = true;
+  t.needsUpdate = true;
+  return t;
+}
+
+const SEA = { half: WORLD_RADIUS + 60, res: 512 };
+
+/**
+ * How deep the water is over the whole archipelago, coarsely: the reef map above only reaches the home reef,
+ * and the pale shallows round every other island have to show from a long way off.
+ */
+export function makeSeaMap() {
+  const { half, res } = SEA;
+  const data = new Uint8Array(res * res).fill(255);
+  const px = (half * 2) / res;
+  const fill = (cx, cz, reach) => {
+    const i0 = Math.max(0, Math.floor((cx - reach - (HOME.x - half)) / px)), i1 = Math.min(res - 1, Math.ceil((cx + reach - (HOME.x - half)) / px));
+    const j0 = Math.max(0, Math.floor((cz - reach - (HOME.z - half)) / px)), j1 = Math.min(res - 1, Math.ceil((cz + reach - (HOME.z - half)) / px));
+    for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) {
+      const y = floorAt(HOME.x - half + (i + 0.5) * px, HOME.z - half + (j + 0.5) * px);
+      data[j * res + i] = Math.min(data[j * res + i], THREE.MathUtils.clamp(y / DEEP, 0, 1) * 255);
+    }
+  };
+  fill(HOME.x, HOME.z, 340);
+  for (const isle of ISLANDS) fill(isle.x, isle.z, isle.reach + 40);
+  const t = new THREE.DataTexture(data, res, res, THREE.RedFormat);
   t.magFilter = THREE.LinearFilter;
   t.minFilter = THREE.LinearMipmapLinearFilter;
   t.generateMipmaps = true;
@@ -71,6 +100,7 @@ function polarGrid(rings = 150, segments = 220, inner = 0.04, outer = 2600) {
 export function createSurface() {
   const ripples = makeRippleTexture(512);
   const reefMap = makeReefMap();
+  const seaMap = makeSeaMap();
   const offset = uniform(new THREE.Vector2());
   const t = uniforms.time;
 
@@ -166,13 +196,19 @@ export function createSurface() {
     const seen = viewportSharedTexture(st).rgb;
 
     // column colour: what the water itself sends up, deeper and bluer off the reef
-    const depthHere = texture(reefMap, mapUV(P.xz)).a.mul(30);
+    // inside the reef map, its finer depth; everywhere else the chart of the whole archipelago
+    const muv = mapUV(P.xz);
+    const edgeIn = min(min(muv.x, muv.y), min(float(1).sub(muv.x), float(1).sub(muv.y)));
+    const onReefMap = smoothstep(0.0, 0.05, edgeIn);
+    const seaDepth = texture(seaMap, P.xz.sub(vec2(HOME.x - SEA.half, HOME.z - SEA.half)).div(SEA.half * 2)).r.mul(-DEEP);
+    const depthHere = mix(seaDepth, texture(reefMap, muv).a.mul(30), onReefMap);
     const lagoon = mix(color('#35d6d2'), color('#13a8c9'), smoothstep(2.5, 7, depthHere));
     const patches = texture(reefMap, mapUV(P.xz)).rgb;
-    const reefShade = smoothstep(0.62, 0.3, dot(patches, vec3(0.33))).mul(smoothstep(9, 6, depthHere));
+    const reefShade = smoothstep(0.62, 0.3, dot(patches, vec3(0.33))).mul(smoothstep(9, 6, depthHere)).mul(onReefMap);
     const tinted = mix(lagoon, color('#157f86'), reefShade.mul(0.75));
     // past the reef flat the floor falls away and the sea turns navy
-    const offshore = max(smoothstep(8, 19, depthHere), smoothstep(110, 330, dist));
+    // (the shallows keep their colour however far off: that pale ring is how you find an island)
+    const offshore = max(smoothstep(8, 19, depthHere), smoothstep(110, 330, dist).mul(smoothstep(2.2, 6.5, depthHere)));
     const body = mix(tinted, color('#06439b'), offshore);
     const clear = exp(through.mul(-0.07));
     const refracted = mix(body, seen, clear.mul(float(1).sub(smoothstep(9, 18, depthHere))).mul(float(1).sub(smoothstep(25, 90, dist))));

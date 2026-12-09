@@ -1,10 +1,31 @@
 // The map. Facing -Z from the start: the drop-off into blue water is to the west (left), the island is
 // ahead and to the right, and a loop of sand channel winds between coral bommies past each highlight.
 import * as THREE from 'three/webgpu';
-import { fbm2, smooth, clamp, mix } from '../core/noise.js';
+import { fbm2, smooth, clamp, mix, rng } from '../core/noise.js';
+import { SEED } from '../core/config.js';
 
 export const SPAWN = { position: new THREE.Vector3(0.4, -3.15, 9), yaw: 0.02, pitch: -0.045 };
-export const ISLAND = { x: 88, z: -118, r: 50 };
+/** Middle of the home reef. */
+export const HOME = { x: -6, z: -14 };
+
+/**
+ * The home island, behind the reef. Its size and outline change with the seed; the stretch of shore that
+ * faces the reef stays where it is, so the island grows away from the reef and never over it.
+ */
+export const ISLAND = (() => {
+  const r = rng(SEED * 31 + 5);
+  const radius = Math.round(r.range(62, 88));
+  const shore = { x: 54.5, z: -81 }, away = { x: 0.67, z: -0.74 };
+  return {
+    id: 0, kind: 'home', x: shore.x + away.x * radius, z: shore.z + away.z * radius, r: radius,
+    seed: Math.floor(r() * 900) + 1, beach: r.range(10, 13), hill: r.range(2, 5), flat: 0,
+  };
+})();
+
+/** Distance from an island's centre to its waterline along angle a (x = cos a, z = sin a). */
+export function coastline(a, isle) {
+  return isle.r * (1 + fbm2(Math.cos(a) * 1.7 + 5 + (isle.seed ?? 0), Math.sin(a) * 1.7, 3) * (isle.ragged ?? 0.42));
+}
 
 /** The gentle path: a closed loop, also the turtle's route. */
 export const PATH = new THREE.CatmullRomCurve3(
@@ -100,6 +121,16 @@ export const BOMMIES = [
 ];
 
 const DROP_X = -34.5;
+/** Depth of the open channels between islands. */
+export const DEEP = -30;
+
+/** Metres out to sea from the home island's waterline (negative on the island; large when far away). */
+function offshore(x, z) {
+  const dx = x - ISLAND.x, dz = z - ISLAND.z;
+  const d = Math.hypot(dx, dz);
+  if (d > ISLAND.r * 1.5 + 45) return 999;
+  return d - coastline(Math.atan2(dz, dx), ISLAND);
+}
 
 /** Height of the sea floor (negative = under water). */
 export function seabed(x, z) {
@@ -134,13 +165,15 @@ export function seabed(x, z) {
   y = mix(y, -27 + fbm2(x * 0.08, z * 0.08, 3) * 5, drop);
 
   // far field flattens
-  const far = smooth(75, 130, Math.hypot(x + 6, z + 14));
+  const out = Math.hypot(x + 6, z + 14);
+  const far = smooth(75, 130, out);
   if (drop < 0.5) y = mix(y, -6.6 + fbm2(x * 0.03, z * 0.03, 2) * 1.2, far);
+  // and past the reef flat the floor falls away into the channels between the islands
+  if (out > 150) y = mix(y, DEEP + fbm2(x * 0.02, z * 0.02, 2) * 4, smooth(150, 215, out));
 
   // the sea floor climbs to the island's beach
-  const di = Math.hypot(x - ISLAND.x, z - ISLAND.z);
-  const shore = 1 - smooth(ISLAND.r + 2, ISLAND.r + 34, di);
-  y = mix(y, -0.7, shore);
+  const off = offshore(x, z);
+  if (off < 34) y = mix(y, -0.7, 1 - smooth(2, 34, off));
   return y;
 }
 
@@ -164,8 +197,7 @@ export function reefness(x, z) {
   const patches = smooth(0.02, 0.2, fbm2(x * 0.12 + 17, z * 0.12 - 4, 4));
   r = Math.max(r, patches * smooth(2.2, 5, pd));
   r *= smooth(0.7, 2.4, pd + fbm2(x * 0.5, z * 0.5, 2) * 1.5);
-  const di = Math.hypot(x - ISLAND.x, z - ISLAND.z);
-  r *= smooth(ISLAND.r + 8, ISLAND.r + 40, di);
+  r *= smooth(8, 40, offshore(x, z));
   return clamp(r);
 }
 

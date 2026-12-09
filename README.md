@@ -59,7 +59,11 @@ A push to `main` builds the site and publishes it to GitHub Pages
 | Click to capture the mouse, or drag | Look around |
 | **Space** or **E** | Up |
 | **C** or **Q** | Down |
-| **Shift** | Faster |
+| **Shift** | Faster (run, on land; open the throttle, in the boat) |
+| **Space** on land | Jump |
+| **F** | Climb into the boat when you are beside it, and out again |
+| **B** | Call the boat over to where you are |
+| **N** or the chart button | The chart: every island, you and the boat |
 | **M** or the speaker button | Sound on and off |
 
 On a touch screen the left thumb swims (push all the way to go faster), the right thumb looks, and
@@ -71,6 +75,21 @@ two round buttons go up and down. Touch was tested on an emulated phone, not on 
 | `cam=hero` | Starts on a composed view: `hero`, `wide`, `garden`, `away`, `motion`, `surface` or `above` |
 | `q=low` / `q=high` | Forces a quality level |
 | `touch` | Shows the touch controls on a desktop |
+| `seed=1234` | Brings back one particular archipelago (the chart shows the number of the one you are in) |
+
+## Going ashore
+
+Swim at any beach and, where the water is too shallow to float in, you stand up and walk: up the sand,
+in under the trees, over the hills and down to the sea on the far side. The home island's jetty and the
+verandas of its villas can be walked on. Wade out until the water is chest deep and you are afloat
+again.
+
+The home island is one of eight to ten. The others are made afresh on every visit from one number, the
+seed: big wooded islands with hills, low palm islands and bare sandbanks, each with its own outline,
+beach, reef flat, paths and glades. The dhoni moored off the reef is how you reach them. It will not
+run up a beach; it settles in the shallows and you wade the rest.
+
+`node scripts/walk.mjs` checks the walking, the jetty and a boat crossing by measurement.
 
 ## Breaking the surface
 
@@ -246,6 +265,7 @@ renderer. They were written for Windows. Install their browser once with
 | `node scripts/check.mjs` | world-check against reference photos in `refs/` (not in the repository; needs the world-taste skill) |
 | `node scripts/play.mjs` | Plays with real key presses: up, breach, float, dive, the reef |
 | `node scripts/perf.mjs` | Frame timing while swimming and above water |
+| `node scripts/walk.mjs` | Walks ashore, jumps, wades out, walks the jetty and takes the boat to another island, measuring each |
 | `node scripts/react.mjs` | Plays fixed scenes and measures whether the fish reacted (`pnpm test`); `--shots` saves stills |
 | `node scripts/profile.mjs` | CPU time per system, then the frame rate with one part of the picture off at a time |
 | `node scripts/cpuprofile.mjs` | Which functions the main thread spends a frame in; `--load` profiles start-up |

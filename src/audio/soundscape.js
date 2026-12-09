@@ -153,6 +153,28 @@ export function createSoundscape(ctx, { seed = 4 } = {}) {
   lfo(0.43, 0.045, slap.gain);
   loop(brown, filter('lowpass', 520, gain(0.18, airBus)), 2);
 
+  // ashore, under the trees: wind moving through leaves, a shimmer of insects, the sea gone faint behind
+  const woods = gain(0, master);
+  const leaves = gain(0.1, woods);
+  const leafBand = filter('bandpass', 2600, leaves, 0.5);
+  loop(pink, leafBand, 2.2);
+  lfo(0.11, 0.07, leaves.gain);
+  lfo(0.071, 900, leafBand.frequency);
+  const insects = gain(0.016, woods);
+  loop(white, filter('bandpass', 6100, insects, 9), 1.1);
+  lfo(37, 0.014, insects.gain);
+  lfo(0.23, 0.008, insects.gain);
+  // the boat: a soft two-stroke putter that climbs with the throttle
+  const motor = gain(0, master);
+  const putter = ctx.createOscillator();
+  putter.type = 'sawtooth';
+  putter.frequency.value = 38;
+  const motorTone = filter('lowpass', 240, motor, 1.2);
+  putter.connect(motorTone);
+  putter.start(0);
+  const wash = gain(0, master);
+  loop(pink, filter('bandpass', 1200, wash, 0.5), 4);
+
   // ---------- one-shots ----------
   function burst(t, { buffer = white, type = 'bandpass', from = 1000, to = from, q = 0.8, level = 0.3, attack = 0.005, length = 0.3, dest = fx, pan = 0 }) {
     const s = ctx.createBufferSource();
@@ -196,6 +218,29 @@ export function createSoundscape(ctx, { seed = 4 } = {}) {
   };
 
   const events = {
+    /** A footfall. `ground`: 'sand' | 'leaves' | 'water'. */
+    step(t, ground = 'sand', hard = 0.6) {
+      const pan = r() * 0.3 - 0.15;
+      if (ground === 'water') {
+        burst(t, { from: 1500 + r() * 500, to: 600, q: 0.5, level: 0.16 * hard, attack: 0.012, length: 0.28, pan });
+        for (let i = 0; i < 4; i++) blip(t + 0.05 + r() * 0.2, 800 + r() * 1800, 0.02, { length: 0.02 + r() * 0.03, rise: 1.3, pan: r() - 0.5 });
+      } else if (ground === 'leaves') {
+        burst(t, { buffer: pink, type: 'bandpass', from: 2600 + r() * 900, to: 1500, q: 0.6, level: 0.11 * hard, attack: 0.006, length: 0.13, pan });
+        burst(t + 0.02, { type: 'highpass', from: 4200, level: 0.035 * hard, attack: 0.004, length: 0.07, pan });
+        burst(t, { buffer: brown, type: 'lowpass', from: 190, to: 80, level: 0.22 * hard, length: 0.09, pan });
+      } else {
+        burst(t, { buffer: pink, type: 'bandpass', from: 900 + r() * 300, to: 480, q: 0.5, level: 0.13 * hard, attack: 0.012, length: 0.16, pan });
+        burst(t, { buffer: brown, type: 'lowpass', from: 170, to: 70, level: 0.2 * hard, length: 0.1, pan });
+      }
+    },
+    /** A bird somewhere in the trees: a few notes, each kind with its own shape. */
+    bird(t, pan = 0) {
+      const kind = r.int(0, 3), base = 1900 + r() * 1700, level = 0.018 + r() * 0.02;
+      if (kind === 0) for (let i = 0; i < 3 + r.int(0, 3); i++) blip(t + i * 0.13, base * (1 + (i % 2) * 0.18), level, { length: 0.07, rise: 1.25, pan });
+      else if (kind === 1) for (let i = 0; i < 2; i++) blip(t + i * 0.32, base * 0.8, level * 1.2, { length: 0.22, rise: 0.82, pan });
+      else if (kind === 2) for (let i = 0; i < 7; i++) blip(t + i * 0.055, base * 1.3 * (1 - i * 0.02), level * 0.7, { length: 0.035, rise: 1.1, pan });
+      else { blip(t, base, level, { length: 0.12, rise: 1.5, pan }); blip(t + 0.19, base * 1.5, level, { length: 0.16, rise: 0.9, pan }); }
+    },
     breach(t, strength = 1) {
       burst(t, { type: 'bandpass', from: 500, to: 3200, q: 0.5, level: 0.5 * strength, attack: 0.03, length: 0.75 });
       burst(t + 0.03, { type: 'highpass', from: 2500, to: 5200, level: 0.22 * strength, attack: 0.05, length: 1.1 });
@@ -286,7 +331,7 @@ export function createSoundscape(ctx, { seed = 4 } = {}) {
   }
 
   let chordAt = 0.05, chordIndex = 0, noteAt = 2.4, last = 2;
-  let ternAt = 3;
+  let ternAt = 3, birdAt = 2, ashore = 0;
 
   return {
     ctx,
@@ -310,11 +355,22 @@ export function createSoundscape(ctx, { seed = 4 } = {}) {
         events.tern(ternAt, r() * 1.6 - 0.8);
         ternAt += 4 + r() * 9;
       }
+      while (birdAt < until) {
+        if (ashore > 0.3) events.bird(birdAt, r() * 1.8 - 0.9);
+        birdAt += 0.8 + r() * 4.5 / Math.max(0.3, ashore);
+      }
     },
     /** `under`: 1 below the surface, 0 above. `speed` in m/s. */
-    setState(t, under, speed = 0, smooth = 0.06) {
+    /** `woodsIn`: 0 at sea or on the beach, 1 well in under the trees. `boat`: the boat's speed while aboard, else 0. */
+    setState(t, under, speed = 0, smooth = 0.06, woodsIn = 0, boat = -1) {
+      ashore = woodsIn;
       underBus.gain.setTargetAtTime(under, t, smooth);
-      airBus.gain.setTargetAtTime(1 - under, t, smooth);
+      airBus.gain.setTargetAtTime((1 - under) * (1 - woodsIn * 0.72), t, smooth * 4);
+      woods.gain.setTargetAtTime((1 - under) * woodsIn, t, 0.5);
+      motor.gain.setTargetAtTime(boat < 0 ? 0 : 0.05 + clamp(boat / 20) * 0.1, t, 0.2);
+      putter.frequency.setTargetAtTime(34 + clamp(Math.max(0, boat) / 20) * 62, t, 0.25);
+      motorTone.frequency.setTargetAtTime(200 + clamp(Math.max(0, boat) / 20) * 500, t, 0.25);
+      wash.gain.setTargetAtTime(boat < 0 ? 0 : clamp(boat / 16) * 0.16, t, 0.3);
       musicTone.frequency.setTargetAtTime(under > 0.5 ? 2800 : 7000, t, 0.4);
       swim.gain.setTargetAtTime(clamp(speed / 3.4) * 0.3 * under, t, 0.25);
     },

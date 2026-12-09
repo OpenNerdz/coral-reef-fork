@@ -13,6 +13,18 @@ export const FLAGS = {
   gpuTime: q.has('gputime'), // time every pass on the GPU itself (scripts/gputime.mjs)
 };
 
+/**
+ * The number every island grows from. A new one on each visit, so no two visits find the same archipelago;
+ * ?seed=1234 brings one back. Scripts driving the page (tests, screenshots, the recorder) get a fixed one,
+ * or nothing they measure could be compared.
+ */
+export const SEED = (() => {
+  const asked = Number.parseInt(q.get('seed') ?? '', 10);
+  if (Number.isFinite(asked)) return asked >>> 0;
+  if (navigator.webdriver || q.has('record')) return 7;
+  return (crypto.getRandomValues(new Uint32Array(1))[0] % 999983) + 1;
+})();
+
 export const IS_TOUCH = matchMedia('(pointer: coarse)').matches || q.has('touch');
 
 /** Direction toward the sun: high late morning, from the right and a little behind the first frame. */

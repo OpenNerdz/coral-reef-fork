@@ -8,7 +8,7 @@
     "dev": "vite",
     "build": "vite build",
     "preview": "vite preview",
-    "test": "node scripts/react.mjs",
+    "test": "node scripts/react.mjs && node scripts/walk.mjs",
     "perf": "node scripts/perf.mjs --built",
     "profile": "node scripts/profile.mjs --built"
   },

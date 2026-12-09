@@ -10,11 +10,12 @@ import { smooth, fbm2 } from '../core/noise.js';
 import { detailTexture, detailSlopeTexture, toViewNormal } from '../render/surface-detail.js';
 
 const CENTER = { x: -6, z: -14 };
-const HALF = 190;
+// wide enough to carry the whole home island and the slope down into the channels around it
+const HALF = 310;
 
 /** Non-uniform spacing: about 16 cm in the middle of the reef, about 2 m at the far edge. */
 function warp(u) {
-  return HALF * (0.17 * u + 0.83 * u * u * u);
+  return HALF * (0.104 * u + 0.896 * u * u * u);
 }
 
 export function createTerrain({ segments = 440 } = {}) {
