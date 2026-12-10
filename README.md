@@ -81,6 +81,7 @@ tested on an emulated phone (`node scripts/touch.mjs`), not on a real one.
 | `q=low` / `q=high` | Forces a quality level |
 | `touch` | Shows the touch controls on a desktop |
 | `seed=1234` | Brings back one particular archipelago (the chart shows the number of the one you are in) |
+| `weather=storm` | Holds the weather at `clear`, `breeze`, `overcast`, `rain` or `storm` instead of letting it change |
 
 ## Going ashore
 
@@ -91,10 +92,34 @@ again.
 
 The home island is one of eight to ten. The others are made afresh on every visit from one number, the
 seed: big wooded islands with hills, low palm islands and bare sandbanks, each with its own outline,
-beach, reef flat, paths and glades. The dhoni moored off the reef is how you reach them. It will not
-run up a beach; it settles in the shallows and you wade the rest.
+beach, reef flat, paths and glades. Each has a reef of its own too, grown from the same seed along the
+edge of its flat and down the slope, with its own mix of fish that hide in the coral when you come at
+them; in the open water between the islands pass schools of trevally, now and then a manta, flying fish
+ahead of the boat and seabirds diving on a ball of bait. The dhoni moored off the reef is how you reach
+them. It will not run up a beach; it settles in the shallows and you wade the rest.
 
-`node scripts/walk.mjs` checks the walking, the jetty and a boat crossing by measurement.
+`node scripts/walk.mjs` checks the walking, the jetty and a boat crossing by measurement, and
+`node scripts/outer.mjs` the life round the other islands and out in the blue.
+
+## Weather
+
+The weather changes on its own, from the seed, so every visit has its own sky and every test sees the
+same one. It starts fair: trade-wind cumulus over a steady breeze, gusts you can watch come across the
+grass and the water. Now and then a disturbance builds: cloud thickens and darkens, a gust front comes
+through, a shower or a squall, sometimes a thunderstorm with lightning over the sea and thunder as late as
+the distance says, and then it clears. Most of any hour is fair.
+
+One wind moves everything: palms bend and thrash, grass and undergrowth lie over in the gusts, the sea
+builds whitecaps and longer waves with a lag of a minute or so, and the boat heels, makes leeway and lies
+to the wind at anchor. Under cloud the sun dims, the lagoon loses its turquoise, the caustics fade and the
+shafts of light go; in rain the air thickens, streaks fall round you (never under the water), rings
+spread on the sea, from above and from below, and butterflies take cover. What is drawn scales with the
+quality level (`rain`, `water` and `foam` in `src/core/config.js`): a phone gets fewer streaks and a sea
+blended over the frame instead of one that refracts it.
+
+`?weather=storm` (or `clear`, `breeze`, `overcast`, `rain`) holds it; `window.__reef.weather` has the
+state, the wind at any point, `set()` and events (`lightning`, `thunder`, `rainStart`, `rainStop`) for
+the sound to follow. `node scripts/weather.mjs` checks it by measurement.
 
 ## Breaking the surface
 
@@ -183,9 +208,30 @@ has just hit the surface.
 
 ### Sound without samples
 
-Ocean, bubbles, splashes, swim strokes, parrotfish crunching, terns and a slow piece of music in D are
-all synthesised with Web Audio. The same sound graph plays live and renders the film's soundtrack
-offline.
+Everything you hear is synthesised with Web Audio; there are no audio files. It starts on the first
+click or tap. The same sound graph plays live and renders the film's soundtrack offline.
+
+- **Music.** A generative score, seeded per visit and never looping. A visit keeps one tonic and the
+  places change its mode, one note at a time: lydian bells over the reef, aeolian swells in the deep
+  blue, ionian at the surface and mallets on the beach, a dorian flute and walking bass in the jungle,
+  quartal horns on the mountain, a mixolydian pulse in the boat at speed, phrygian unease as a storm
+  builds and a brighter lift as it clears. Chords move by weighted root motion with smooth voice
+  leading; melodies are motifs stated, answered and varied; it plays in arcs with whole bars of rest,
+  and changes land on the bar line.
+- **Weather** (from `world/weather.js`). Rain by what it falls on: sand, leaves under the trees, the
+  sea, the boat, or muffled from under water. Wind in the leaves and palms with its gusts, whistling on
+  the heights, buffeting at speed. Surf by the sea state and how far the shore is. Thunder after its
+  lightning by distance: a crack overhead, a long low roll far off.
+- **Around you.** Snapping shrimp and grunts on the reef, a whale in the deep, insects, frogs after
+  rain, birds that differ by island and sing in bouts, footsteps by ground and wetness, the motor under
+  load, the hull slapping, your strokes and breath.
+- **Mix.** Music and effects levels (`audio.setLevel('music' | 'effects' | 'master', 0..1)`,
+  remembered with the mute), a glue compressor, limiter and soft clip at the end: about -21 LUFS with
+  true peaks under -1 dBTP. The quality level's `audio` key (0..2) sets reverb length, voices and
+  detail; phones get 1 or 0.
+
+`node scripts/audio.mjs` renders scenes offline through it and measures them; the WAVs and
+spectrograms it leaves in `.world-check/audio` are for listening and looking at.
 
 ![Sea fans in several colours on a mound against blue water](media/05-sea-fans.webp)
 
@@ -273,6 +319,9 @@ renderer. They were written for Windows. Install their browser once with
 | `node scripts/walk.mjs` | Walks ashore, jumps, wades out, walks the jetty and takes the boat to another island, measuring each |
 | `node scripts/touch.mjs` | An emulated phone, both ways up, driven by real multi-touch: every control in every state, the layout against the notch, no scroll or zoom (`pnpm test`) |
 | `node scripts/react.mjs` | Plays fixed scenes and measures whether the fish reacted (`pnpm test`); `--shots` saves stills |
+| `node scripts/weather.mjs` | Every weather preset; three simulated hours checked for range and smoothness, storms that come and clear, thunder after lightning, wind that moves the plants, the GPU sea against the CPU one, no rain under water and no cost when fair; stills of each preset in `.world-check/weather` (`pnpm test`) |
+| `node scripts/outer.mjs` | Visits every other island's reef and the open water: counts what lives there, nothing in the air or the sand, fish that flee and settle, nothing at the home reef, the cost of streaming it in (`pnpm test`) |
+| `node scripts/audio.mjs` | Renders scripted scenes through the live sound offline (reef, deep, surface, beach to jungle, mountain, boat, a storm, thunder at three distances, rain on five surfaces, five minutes of play) and measures them: loudness, true peak, clicks, balance, the score in key and not looping, thunder timing, rain levels, the controls, cost per frame, nodes alive; then a click in the real game. WAVs and spectrograms in `.world-check/audio` (`pnpm test`) |
 | `node scripts/profile.mjs` | CPU time per system, then the frame rate with one part of the picture off at a time |
 | `node scripts/cpuprofile.mjs` | Which functions the main thread spends a frame in; `--load` profiles start-up |
 | `node scripts/gputime.mjs` | GPU time per pass from timestamp queries; `--eval` to switch parts off first |

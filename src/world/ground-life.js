@@ -1,4 +1,5 @@
-// A little life on the island floor: butterflies over the flowers, ghost crabs on the beach.
+// A little life on the island floor: butterflies over the flowers, ghost crabs on the beach, and by night
+// fireflies blinking along the edges of the woods.
 //
 // Butterflies cost nothing on the CPU between refills: each has a home (a flowering plant near the eye) and
 // the vertex shader flies it on a looping path around that home, beating and gliding. Crabs are the only
@@ -7,15 +8,18 @@
 import * as THREE from 'three/webgpu';
 import {
   Fn, attribute, vec3, vec4, float, sin, cos, abs, atan, fract, mix, smoothstep, select, normalize, length, max,
-  positionLocal, normalLocal, cameraPosition, cameraViewMatrix, uniformArray,
+  positionLocal, normalLocal, cameraPosition, cameraViewMatrix, uniformArray, cross, pow, varying,
 } from 'three/tsl';
 import { uniforms } from '../render/optics.js';
+import { W, WS } from './weather-uniforms.js';
 import { heightAt } from './isle-shape.js';
 import { Kit, lin, mixc, mulc, v3 } from './ground-kit.js';
 import { SPECIES_INDEX, CELL } from './ground-plan.js';
 import { STRIDE, canopy, haze } from './ground-material.js';
 
 const BUTTERFLIES = 40;
+const FIREFLIES = 140;
+const FF_RANGE = 30;
 const CRABS = 24;
 const BF_RANGE = 36;
 const CRAB_RANGE = 34;
@@ -65,7 +69,10 @@ function butterflyMaterial() {
   const w2 = fract(ph.mul(3.17)).mul(0.25).add(0.22);
   const a1 = tt.mul(w1).add(ph.mul(6.283));
   const a2 = tt.mul(w2).add(ph.mul(12.57));
-  const R = bB.x;
+  // rain (or a gale) sends them into shelter one by one: down into their plant, wings folded away
+  const shy = fract(ph.mul(5.3)).mul(0.18);
+  const hide = smoothstep(shy.add(0.04), shy.add(0.16), W.rain).max(smoothstep(9, 13, W.windSpeed));
+  const R = bB.x.mul(float(1).sub(hide.mul(0.75)));
   const dx = R.mul(sin(a1).mul(0.7).add(sin(a2.mul(2.3)).mul(0.3)));
   const dz = R.mul(cos(a1.mul(1.13)).mul(0.7).add(cos(a2.mul(1.9)).mul(0.3)));
   const vx = cos(a1).mul(w1.mul(0.7)).add(cos(a2.mul(2.3)).mul(w2.mul(0.69)));
@@ -75,11 +82,11 @@ function butterflyMaterial() {
   const glide = smoothstep(0.5, 0.85, sin(t.mul(0.7).add(ph.mul(9))));
   const flap = mix(sin(beat).mul(0.95).add(0.4), float(0.22), glide);
   const lift = sin(tt.mul(0.6).add(ph.mul(5))).mul(0.22).add(sin(beat).mul(0.022).mul(float(1).sub(glide)));
-  const centre = vec3(bA.x.add(dx), bA.y.add(bB.y).add(lift).add(bC.x.mul(dx)).add(bC.y.mul(dz)), bA.z.add(dz));
+  const centre = vec3(bA.x.add(dx), bA.y.add(bB.y.mul(float(1).sub(hide.mul(0.85)))).add(lift).add(bC.x.mul(dx)).add(bC.y.mul(dz)), bA.z.add(dz));
   const hc = cos(heading), hs = sin(heading);
   const side = aExt.x;
   const isWing = abs(side).greaterThan(0.5);
-  const fade = smoothstep(BF_RANGE, BF_RANGE * 0.8, length(bA.xz.sub(cameraPosition.xz)));
+  const fade = smoothstep(BF_RANGE, BF_RANGE * 0.8, length(bA.xz.sub(cameraPosition.xz))).mul(float(1).sub(hide));
 
   const m = new THREE.MeshLambertNodeMaterial({ side: THREE.DoubleSide });
   m.fog = false;
@@ -158,6 +165,51 @@ function crabMaterial() {
   return m;
 }
 
+// ------------------------------------------------------------------ fireflies
+
+/**
+ * Each firefly is one quad turned to the eye in the vertex shader, wandering slowly round its plant and
+ * flashing now and then; additive, so they glow without lighting anything. fA = (x, y, z, phase), fB = (roam,
+ * blink rate, lift, 0).
+ */
+function fireflies(capacity) {
+  const g = new THREE.InstancedBufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute([-1, -1, 0, 1, -1, 0, 1, 1, 0, -1, 1, 0], 3));
+  g.setIndex([0, 1, 2, 0, 2, 3]);
+  const data = new THREE.InstancedInterleavedBuffer(new Float32Array(capacity * 8), 8, 1);
+  g.setAttribute('fA', new THREE.InterleavedBufferAttribute(data, 4, 0));
+  g.setAttribute('fB', new THREE.InterleavedBufferAttribute(data, 4, 4));
+  g.instanceCount = 0;
+  const m = new THREE.MeshBasicNodeMaterial({ transparent: true, depthWrite: false, blending: THREE.AdditiveBlending });
+  m.fog = false;
+  const fA = attribute('fA', 'vec4'), fB = attribute('fB', 'vec4');
+  const t = uniforms.time, ph = fA.w;
+  const centre = fA.xyz.add(vec3(
+    sin(t.mul(0.31).add(ph.mul(6.28))).mul(fB.x),
+    sin(t.mul(0.53).add(ph.mul(4.1))).mul(0.35).add(fB.z),
+    cos(t.mul(0.27).add(ph.mul(9.3))).mul(fB.x),
+  ));
+  const toEye = normalize(cameraPosition.sub(centre));
+  const side = normalize(cross(vec3(0, 1, 0), toEye));
+  const up = cross(toEye, side);
+  // a little bigger far off, so a distant one is still a point of light and not lost between pixels
+  const size = length(cameraPosition.sub(centre)).mul(0.005).add(0.07);
+  const corner = attribute('position', 'vec3');
+  m.positionNode = centre.add(side.mul(corner.x).add(up.mul(corner.y)).mul(size));
+  const c = varying(corner.xy, 'vFirefly');
+  const glow = pow(max(float(1).sub(length(c)), 0), 3);
+  // a sharp flash every few seconds, each its own rhythm, and a faint glow between
+  const flash = pow(max(sin(t.mul(fB.y).add(ph.mul(20))), 0), 16).mul(7).add(0.12);
+  m.colorNode = vec3(0.62, 1.0, 0.28).mul(glow).mul(flash).mul(smoothstep(0.35, 0.9, W.night));
+  const mesh = new THREE.Mesh(g, m);
+  mesh.name = 'ground-fireflies';
+  mesh.frustumCulled = false;
+  mesh.matrixAutoUpdate = false;
+  mesh.visible = false;
+  mesh.renderOrder = 2;
+  return { mesh, geometry: g, data };
+}
+
 // ------------------------------------------------------------------ the whole lot
 
 function instanced(shape, names, stride, capacity) {
@@ -175,9 +227,11 @@ export function createLife() {
   group.name = 'ground-life';
   group.matrixAutoUpdate = false;
 
-  let bf = null, cr = null;
+  let bf = null, cr = null, ff = null;
   const make = () => {
     if (bf) return;
+    ff = fireflies(FIREFLIES);
+    group.add(ff.mesh);
     const b = instanced(butterflyShape(), ['bA', 'bB', 'bC'], 12, BUTTERFLIES);
     bf = { ...b, mesh: new THREE.Mesh(b.geometry, butterflyMaterial()) };
     const c = instanced(crabShape(), ['cA', 'cB'], 8, CRABS);
@@ -243,6 +297,42 @@ export function createLife() {
       bf.data.clearUpdateRanges();
       bf.data.addUpdateRange(0, n * 12);
       bf.data.needsUpdate = true;
+    }
+  }
+
+  // ---------------------------------------------------------------- fireflies: round the plants of the wood's edge
+  const FF_KINDS = ['shrub', 'taro', 'ginger', 'swordFern', 'sedge', 'tallGrass', 'heliconia'].map((n) => SPECIES_INDEX[n]).filter((i) => i >= 0);
+  function refillFireflies(wanted, cam) {
+    const arr = ff.data.array;
+    let n = 0;
+    for (let w = 0; w < wanted.length && n < FIREFLIES; w++) {
+      const cell = wanted[w];
+      if (Math.hypot(cell.cx - cam.x, cell.cz - cam.z) > FF_RANGE + CELL) break;
+      if (cell.tier < 0) continue;
+      for (const sp of FF_KINDS) {
+        const d = cell.data[sp];
+        if (!d) continue;
+        for (let i = 0; i < d.n && n < FIREFLIES; i++) {
+          const o = i * STRIDE, a = d.arr;
+          const x = a[o], z = a[o + 2];
+          // they keep to the half-light of glades, paths and the wood's edge, not the deep wood or the open sand
+          const light = a[o + 10];
+          if (light < 0.25 || light > 0.9 || pick(x, z, 23 + sp) > 0.16) continue;
+          if (Math.hypot(x - cam.x, z - cam.z) > FF_RANGE) continue;
+          const j = n * 8;
+          arr[j] = x; arr[j + 1] = a[o + 1]; arr[j + 2] = z; arr[j + 3] = pick(x, z, 29);
+          arr[j + 4] = 0.6 + 1.6 * pick(x, z, 31);
+          arr[j + 5] = 1.1 + 1.3 * pick(x, z, 37);
+          arr[j + 6] = 0.35 + 1.3 * pick(x, z, 41);
+          n++;
+        }
+      }
+    }
+    ff.geometry.instanceCount = n;
+    if (n) {
+      ff.data.clearUpdateRanges();
+      ff.data.addUpdateRange(0, n * 8);
+      ff.data.needsUpdate = true;
     }
   }
 
@@ -377,18 +467,24 @@ export function createLife() {
       make();
       refillButterflies(wanted, cam);
       refillCrabs(wanted, cam);
+      refillFireflies(wanted, cam);
     },
     update(dt, time, camera) {
       if (!cr) return;
       updateCrabs(Math.min(dt, 0.1), camera.position);
+      // butterflies by day, fireflies by night
+      bf.mesh.visible = bf.geometry.instanceCount > 0 && WS.night < 0.5;
+      ff.mesh.visible = ff.geometry.instanceCount > 0 && WS.night > 0.3;
     },
     hide() {
       if (!bf) return;
       bf.mesh.visible = false;
       cr.mesh.visible = false;
+      ff.mesh.visible = false;
       bf.geometry.instanceCount = 0;
+      ff.geometry.instanceCount = 0;
       for (const c of crabs) c.on = false;
     },
-    get counts() { return { butterflies: bf?.geometry.instanceCount ?? 0, crabs: cr?.geometry.instanceCount ?? 0 }; },
+    get counts() { return { butterflies: bf?.geometry.instanceCount ?? 0, crabs: cr?.geometry.instanceCount ?? 0, fireflies: ff?.geometry.instanceCount ?? 0 }; },
   };
 }

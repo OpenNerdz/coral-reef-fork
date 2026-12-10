@@ -15,6 +15,23 @@ import { plantMaterial, solidMaterial, instancedGeometry, STRIDE } from './groun
 import * as plants from './ground-plants.js';
 import * as litter from './ground-litter.js';
 import { createLife } from './ground-life.js';
+import { jungleKit, shapeGeometry } from './jungle.js';
+import { jungleMaterial } from './jungle-material.js';
+import { TIER } from '../core/config.js';
+import { heightAt } from './isle-shape.js';
+
+/**
+ * Plants drawn the way the trees are (the jungle's atlas of painted leaves, jungle-species.js UNDER): leafy
+ * twig bushes, ferns of painted fronds, elephant ears. They wait for the jungle's kit (a worker builds it);
+ * `cast`: their nearest level casts shadows on land.
+ */
+const JUNGLE_PLANTS = { shrub: { cast: true }, shrubBeach: { cast: true }, swordFern: { cast: false }, taro: { cast: true } };
+let jkit = null, jmat = null;
+const jungleReady = jungleKit().then((k) => {
+  jkit = { atlas: k.atlas, shapes: {} };
+  for (const s of k.under) (jkit.shapes[s.name] ??= [])[s.lod] = s;
+  jmat = jungleMaterial(k.atlas, 0, { under: true });
+});
 
 const SHAPES = {
   turf: (l) => plants.turf(101, l),
@@ -32,6 +49,7 @@ const SHAPES = {
   seedlings: () => plants.seedlings(114, 0),
   palmling: () => plants.palmling(115, 0),
   creeper: (l) => plants.creeper(116, l ? 1 : 0),
+  vine: (l) => plants.hangingVine(129, l),
   flowers: () => plants.flowers(117, 0),
   herbs: () => plants.herbs(118, 0),
   litter: () => litter.litter(119),
@@ -39,6 +57,7 @@ const SHAPES = {
   coconuts: () => litter.coconuts(121),
   log: () => litter.log(122, 0),
   branch: () => litter.branch(123),
+  root: () => litter.root(127),
   driftwood: () => litter.driftwood(124),
   rock: (l) => litter.rock(125, l, 'grey'),
   outcrop: (l) => litter.outcrop(127, l, 'grey'),
@@ -57,6 +76,8 @@ const landBound = (isle) => isle.r * (1 + (isle.ragged ?? 0.42)) + 4;
  *   update(dt, time, camera)   called every frame
  *   blockersNear(x, z, radius, out)  fills `out` with { x, z, r } for things too big to walk through (rocks, logs)
  */
+const LYING = new Set(['litter', 'frond', 'coconuts', 'log', 'branch', 'root', 'driftwood', 'wrack', 'rock', 'outcrop']);
+
 export function createUndergrowth(islands = ISLANDS) {
   const group = new THREE.Group();
   group.name = 'undergrowth';
@@ -68,6 +89,12 @@ export function createUndergrowth(islands = ISLANDS) {
   const shapes = new Map();
   const shapeOf = (sp, lod) => {
     const k = sp * 8 + lod;
+    const name = SPECIES[sp].name;
+    if (JUNGLE_PLANTS[name]) {
+      if (!jkit) return null;
+      if (!shapes.has(k)) { const list = jkit.shapes[name]; shapes.set(k, { jungle: list[Math.min(lod, list.length - 1)], footprint: null }); }
+      return shapes.get(k);
+    }
     if (!shapes.has(k)) {
       const kit = SHAPES[SPECIES[sp].name](lod);
       shapes.set(k, { geometry: kit.build(), footprint: kit.footprint ?? null });
@@ -80,8 +107,11 @@ export function createUndergrowth(islands = ISLANDS) {
     const S = SPECIES[sp];
     const shape = shapeOf(sp, lod);
     const cap = 64;
-    const geometry = instancedGeometry(shape.geometry, cap);
-    const mesh = new THREE.Mesh(geometry, S.mat === 'solid' ? solidMaterial() : plantMaterial());
+    const geometry = shape.jungle ? shapeGeometry(shape.jungle, cap, [STRIDE, ['iA', 'iB', 'iC']]) : instancedGeometry(shape.geometry, cap);
+    const mesh = new THREE.Mesh(geometry, shape.jungle ? jmat : S.mat === 'solid' ? solidMaterial() : plantMaterial(LYING.has(S.name) && TIER.landShadow > 0));
+    if (shape.jungle) { mesh.receiveShadow = TIER.landShadow > 0; mesh.castShadow = TIER.landShadow > 0 && lod === 0 && JUNGLE_PLANTS[S.name].cast; }
+    // what lies on the ground takes the same shade as the ground under it, or it glows in the shadows like confetti
+    else if (LYING.has(S.name)) mesh.receiveShadow = TIER.landShadow > 0;
     mesh.name = `ground-${S.name}-${lod}`;
     mesh.frustumCulled = false;
     mesh.matrixAutoUpdate = false;
@@ -95,7 +125,7 @@ export function createUndergrowth(islands = ISLANDS) {
     let cap = b.cap;
     while (cap < need) cap *= 2;
     const old = b.mesh.geometry;
-    const geometry = instancedGeometry(b.shape.geometry, cap);
+    const geometry = b.shape.jungle ? shapeGeometry(b.shape.jungle, cap, [STRIDE, ['iA', 'iB', 'iC']]) : instancedGeometry(b.shape.geometry, cap);
     geometry.userData.data.array.set(b.data.array.subarray(0, b.count * STRIDE));
     b.mesh.geometry = geometry;
     old.dispose();
@@ -227,6 +257,7 @@ export function createUndergrowth(islands = ISLANDS) {
         if (n === 0) continue;
         let lod = 0;
         while (lod < S.lods.length && dc > S.lods[lod]) lod++;
+        if (JUNGLE_PLANTS[S.name] && !jkit) continue;
         const b = batch(sp, lod);
         if (b.count + n > b.cap) grow(b, b.count + n);
         b.data.array.set(n === d.n ? arr : arr.subarray(0, n * STRIDE), b.count * STRIDE);
@@ -260,6 +291,7 @@ export function createUndergrowth(islands = ISLANDS) {
 
   let shown = false;
   const lastCam = new THREE.Vector3(1e9, 0, 0);
+  jungleReady.then(() => { dirty = true; urgent = true; });
 
   function update(dt, time, camera) {
     frame++;
@@ -305,7 +337,7 @@ export function createUndergrowth(islands = ISLANDS) {
     // build the plants' meshes a few at a time while you approach, so that none is built all at once later
     if (warmed < WARM.length && !jumped) {
       const t1 = performance.now();
-      while (warmed < WARM.length && performance.now() - t1 < 1.5) { const [sp, lod] = WARM[warmed++]; shapeOf(sp, lod); }
+      while (warmed < WARM.length && performance.now() - t1 < 1.5) { const [sp, lod] = WARM[warmed++]; if (!JUNGLE_PLANTS[SPECIES[sp].name]) shapeOf(sp, lod); }
     }
 
     // which way the eye looks, and how wide
@@ -377,5 +409,62 @@ export function createUndergrowth(islands = ISLANDS) {
     return best;
   }
 
-  return { group, update, blockersNear, stats, life, nearest };
+  /** For tools: draws and triangles submitted (main view), and draws in the sun's shadow map. */
+  const drawn = () => {
+    let draws = 0, tris = 0, castDraws = 0;
+    for (const m of group.children) {
+      if (!m.isMesh || !m.visible || !m.geometry.instanceCount) continue;
+      draws++;
+      tris += (m.geometry.index.count / 3) * m.geometry.instanceCount;
+      if (m.castShadow) castDraws++;
+    }
+    return { draws, tris, castDraws };
+  };
+  /**
+   * For tools: how the things lying about sit on the ground. Every planted instance of the named species within
+   * `radius` of (x, z) is cut in three along its length, and the lowest point of each third measured against the
+   * ground under it: a third whose lowest point is clear of the ground is floating there. Per species:
+   * { n, float: the worst such gap (m), floating: how many pieces have a third more than `tol` clear, sunk: the
+   * deepest a piece's lowest point goes }.
+   */
+  function grounded(names, x, z, radius, tol = 0.03) {
+    const result = {};
+    for (const name of names) {
+      const sp = SPECIES_INDEX[name];
+      const geo = shapeOf(sp, 0)?.geometry;
+      if (!geo) continue;
+      const pos = geo.getAttribute('position').array;
+      let x0 = Infinity, x1 = -Infinity;
+      for (let v = 0; v < pos.length; v += 3) { x0 = Math.min(x0, pos[v]); x1 = Math.max(x1, pos[v]); }
+      const solid = SPECIES[sp].mat === 'solid';
+      const r = { n: 0, float: -Infinity, floating: 0, sunk: Infinity, worstAt: null };
+      const low = [0, 0, 0];
+      for (const cell of cache.values()) {
+        const d = cell?.data?.[sp];
+        if (!d) continue;
+        const a = d.arr;
+        for (let i = 0; i < d.n; i++) {
+          const o = i * STRIDE;
+          if ((a[o] - x) ** 2 + (a[o + 2] - z) ** 2 > radius * radius) continue;
+          const s = a[o + 4], ys = a[o + 5], c = Math.cos(a[o + 3]), sn = Math.sin(a[o + 3]), gx = a[o + 6], gz = a[o + 7];
+          low[0] = low[1] = low[2] = Infinity;
+          for (let v = 0; v < pos.length; v += 3) {
+            const px = pos[v] * s, py = pos[v + 1] * s * ys, pz = pos[v + 2] * (solid ? s * ys : s);
+            const qx = px * c - pz * sn, qz = px * sn + pz * c;
+            const gap = a[o + 1] + py + gx * qx + gz * qz - heightAt(a[o] + qx, a[o + 2] + qz, cell.isle);
+            const k = Math.min(2, Math.floor(((pos[v] - x0) / (x1 - x0 + 1e-9)) * 3));
+            if (gap < low[k]) low[k] = gap;
+          }
+          const worst = Math.max(low[0], low[1], low[2]);
+          r.n++;
+          if (worst > r.float) { r.float = worst; r.worstAt = [a[o], a[o + 1], a[o + 2]]; }
+          if (worst > tol) r.floating++;
+          r.sunk = Math.min(r.sunk, low[0], low[1], low[2]);
+        }
+      }
+      result[name] = r;
+    }
+    return result;
+  }
+  return { group, update, blockersNear, stats, life, nearest, drawn, grounded };
 }

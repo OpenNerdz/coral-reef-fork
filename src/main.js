@@ -9,13 +9,17 @@ import { createPost } from './render/post.js';
 import { createTerrain } from './world/terrain.js';
 import { backgroundNode } from './world/sky.js';
 import { createSurface } from './world/surface.js';
+import { createWeather } from './world/weather.js';
+import { WS } from './world/weather-uniforms.js';
 import { createReef } from './world/reef.js';
 import { createAnemones } from './world/anemone.js';
 import { createSchools } from './life/schools.js';
 import { createTurtle } from './life/turtle.js';
 import { createIndividuals } from './life/individuals.js';
+import { createOuterLife } from './life/outer-life.js';
 import { createSenses } from './life/senses.js';
 import { createMarineSnow, createParticlePool } from './fx/particles.js';
+import { createDeep } from './fx/deep.js';
 import { createIsland } from './world/island.js';
 import { waveHeight } from './world/waves.js';
 import { CAMERAS } from './world/cameras.js';
@@ -25,6 +29,8 @@ import { createBreach } from './play/breach.js';
 import { createBoat } from './play/boat.js';
 import { createLiveAudio } from './audio/live.js';
 import { createHud } from './ui/hud.js';
+import { createSeafloor } from './world/seafloor.js';
+import { createThings } from './world/things.js';
 
 // the loading screen is plain HTML and CSS in index.html, so it is up before this script has even arrived
 const loader = document.getElementById('loader');
@@ -57,17 +63,20 @@ async function main() {
   const scene = new THREE.Scene();
   scene.fogNode = waterFogNode;
   scene.backgroundNode = backgroundNode;
-  const camera = new THREE.PerspectiveCamera(62, 1, 0.08, 3000);
+  const camera = new THREE.PerspectiveCamera(62, 1, 0.1, 4500);
 
   const caustics = createCaustics({ size: quality.causticSize });
   setCausticTexture(caustics.texture);
   const lights = createLights(scene, { shadowSize: quality.shadow });
+  // wind, cloud, rain, sea state and lightning: one source every system reads (world/weather.js)
+  const weather = createWeather({ scene, renderer, quality });
 
   const systems = [];
   // the recorder steps the world itself, so a recording starts from the same moment every time
   const world = { time: 8, timeScale: 1, frozen: FLAGS.record };
 
-  scene.add(createTerrain({ segments: qualityName === 'low' ? 300 : 440 }));
+  const seabed = createTerrain({ segments: qualityName === 'low' ? 300 : 440 });
+  scene.add(seabed);
 
   const reef = createReef({ lodNear: quality.lodNear, lodMid: quality.lodMid, density: quality.density });
   scene.add(reef.group);
@@ -102,8 +111,9 @@ async function main() {
   const island = createIsland();
   scene.add(island.group);
   systems.push(island);
+  island.forest.setRenderer?.(renderer); // it photographs its trees for drawing them far off (jungle-impostor.js)
 
-  const surface = createSurface();
+  const surface = createSurface({ quality });
   scene.add(surface.mesh);
   systems.push(surface);
 
@@ -114,6 +124,22 @@ async function main() {
     renderer, scene, camera, causticTexture: caustics.texture, beamSteps: quality.beamSteps, samples: quality.msaa,
     show: FLAGS.show,
   });
+  // by moonlight the eye loses colour (world/daylight.js); by day the grade is as it was
+  const daySaturation = post.saturation.value;
+  systems.push({ update() { post.saturation.value = daySaturation * (1 - 0.55 * WS.night); } });
+  // the reefs, fish and open-water life round every other island (life/outer-life.js)
+  const outer = createOuterLife({ renderer, scene, reef, fishes, senses, particles, quality });
+  scene.add(outer.group);
+  systems.push(outer);
+  // the open sea floor, its deeps and what lies on it, round wherever you are (world/seafloor.js)
+  const seafloor = createSeafloor({ renderer, scene, quality });
+  scene.add(seafloor.group);
+  systems.push(seafloor);
+  // and what lies on it: wrecks, bones, vents, arches, fallen rock and the reef on the pinnacles (drawn with the
+  // home reef's corals), built as you come near (world/things.js)
+  const things = createThings({ renderer, scene, quality, reef });
+  scene.add(things.group);
+  systems.push(things);
 
   // what you cannot walk through: trunks from the forest, boulders and logs from the undergrowth
   const rocks = [];
@@ -124,17 +150,57 @@ async function main() {
     island.wallsNear(x, z, radius, out);
     return out;
   };
-  const swimmer = createSwimmer({ camera, element: canvas, coralTop, obstacles, platform: island.deckAt });
+  const swimmer = createSwimmer({ camera, element: canvas, coralTop: (x, z) => Math.max(coralTop(x, z), outer.top(x, z)), obstacles, platform: island.deckAt, solids: things.solids });
   senses.listen(swimmer);
   const boat = createBoat({ mesh: island.boat, swimmer, particles });
+  // the boat's wake and your ripples on the sea
+  surface.track({ swimmer, boat });
   systems.push(boat);
+  // the deep: the light dying with depth, the torch, what you see down there and what lives there (fx/deep.js)
+  const deep = createDeep({ renderer, scene, camera, swimmer, particles, post, boat, senses, quality, world });
+  systems.push(deep);
   const breach = createBreach({ swimmer, particles, post, renderer, camera, world });
-  const audio = createLiveAudio({ swimmer, camera, fishes });
-  if (FLAGS.hud) createHud({ swimmer, audio, boat });
+  const audio = createLiveAudio({ swimmer, camera, fishes, weather, boat, island, quality });
+  if (FLAGS.hud) createHud({ swimmer, audio, boat, deep });
+
+  // The frame-rate governor. The quality level fixed what the world is made of; this holds the frame rate by
+  // trading resolution, a little at a time, and gives it back when there is room. A device that still cannot
+  // keep up at its lowest resolution is held to a steady 30 frames a second, which is also the cooler choice.
+  const fixedScale = Number.parseFloat(FLAGS.scale);
+  const governor = {
+    scale: Number.isFinite(fixedScale) ? THREE.MathUtils.clamp(fixedScale, 0.5, 1) : 1,
+    cap: quality.fps, // frames a second, 0 = as the screen does
+    on: !Number.isFinite(fixedScale) && !navigator.webdriver && !FLAGS.record && !FLAGS.gpuTime,
+    refresh: 0, // the screen's own frame time in ms, learnt from the fastest frames seen
+    mean: 0, slow: 0, calm: 0, ceiling: 1, ceilingFor: 0, sinceChange: 0,
+    /** Called once a frame drawn, with the time since the one before in ms. */
+    frame(ms) {
+      if (!this.on || ms > 250) return; // a hidden tab, a hitch while something loads: not the device's pace
+      this.refresh = this.refresh ? Math.min(this.refresh * 1.0005, Math.max(4, ms)) : ms;
+      this.mean += (ms - this.mean) * (this.mean ? 0.06 : 1);
+      this.sinceChange += ms;
+      this.ceilingFor -= ms;
+      if (this.sinceChange < 1500) return; // let a change of resolution settle before judging it
+      const target = Math.max(this.refresh, this.cap ? 1000 / this.cap : 0);
+      if (this.mean > target * 1.2) { this.slow += ms; this.calm = 0; } else if (this.mean < target * 1.07) { this.calm += ms; this.slow = 0; }
+      if (this.slow > 1200) {
+        if (this.scale > quality.minScale + 0.01) {
+          // it was tried and it was too much: do not come back up here for a while
+          this.ceiling = this.scale * 0.95; this.ceilingFor = 60000;
+          this.set(Math.max(quality.minScale, this.scale * 0.88));
+        } else if (this.cap !== 30 && this.mean > 1000 / 50) { this.cap = 30; this.slow = 0; this.sinceChange = 0; }
+        else this.slow = 0;
+      } else if (this.calm > 9000 && this.scale < 1) {
+        const limit = this.ceilingFor > 0 ? this.ceiling : 1;
+        if (this.scale < limit - 0.01) this.set(Math.min(limit, this.scale / 0.93)); else this.calm = 0;
+      }
+    },
+    set(scale) { this.scale = scale; this.slow = this.calm = this.sinceChange = 0; this.mean = 0; resize(); },
+  };
 
   let baseFov = 62;
   const resize = () => {
-    renderer.setPixelRatio(pixelRatioFor(innerWidth, innerHeight, quality.maxPixels));
+    renderer.setPixelRatio(Math.max(0.5, pixelRatioFor(innerWidth, innerHeight, quality.maxPixels) * governor.scale));
     renderer.setSize(innerWidth, innerHeight);
     camera.aspect = innerWidth / innerHeight;
     // keep the reef wide on a phone held upright
@@ -150,6 +216,7 @@ async function main() {
   swimmer.setPose(CAMERAS.hero.position, CAMERAS.hero.target);
 
   // build the surfacing shader now, while the loading note is still up, not at the moment you break through
+  weather.update(0, world.time, camera);
   surface.update(0, world.time, camera);
   for (const material of surface.materials) {
     surface.mesh.material = material;
@@ -163,10 +230,17 @@ async function main() {
     uniforms.time.value = world.time;
     // you move first: the fish, the turtle and the culling all react to where you are
     swimmer.update(dt, world.time, baseFov);
+    weather.update(dt, world.time, camera);
     senses.update(dt, world.time, camera, swimmer, turtle);
     // The reef and everything that lives on it stop when you are too far off to see any of it: a walk in
     // the hills of another island should not pay for a thousand fish.
-    const atReef = Math.hypot(camera.position.x - HOME.x, camera.position.z - HOME.z) < 330;
+    // From above the water you only see into it close by, so out of the water the reef's reach is shorter.
+    const atReef = Math.hypot(camera.position.x - HOME.x, camera.position.z - HOME.z) < (camera.position.y > 0.4 ? (reefLife[0].on ? 190 : 170) : 330);
+    // the lagoon's sea bed: out of the water you only see it through the shallows near you
+    {
+      const c = seabed.userData.centre, away = Math.hypot(camera.position.x - c.x, camera.position.z - c.y) - seabed.userData.reach;
+      seabed.visible = camera.position.y < 0.4 ? away < 260 : away < 120;
+    }
     if (atReef !== reefLife[0].on) for (const s of reefLife) { s.on = atReef; s.object.visible = atReef; }
     for (const s of systems) if (atReef || !reefOnly.has(s)) s.update(dt, world.time, camera);
     breach.update(dt, world.time);
@@ -181,6 +255,9 @@ async function main() {
 
   let last = performance.now();
   renderer.setAnimationLoop((now) => {
+    // held to the governor's frame rate: a frame that comes too soon is left undrawn
+    if (governor.cap && now - last < 1000 / governor.cap - 3) return;
+    governor.frame(now - last);
     const dt = Math.min(0.05, Math.max(0, (now - last) / 1000)) * world.timeScale;
     last = now;
     if (!world.frozen) tick(dt);
@@ -202,7 +279,8 @@ async function main() {
 
   // Hooks for the recorder and the test scripts.
   window.__reef = {
-    renderer, scene, camera, world, post, swimmer, boat, turtle, fishes, schools, particles, anemones, reef, lights, caustics, surface, island, systems, senses, audio,
+    governor, tier: qualityName,
+    renderer, scene, camera, world, post, swimmer, boat, turtle, fishes, schools, particles, anemones, reef, lights, caustics, surface, island, systems, senses, audio, outer, weather, seafloor, things, deep, abyss: deep.creature,
     quality: qualityName,
     freeze() { world.frozen = true; },
     advance(dt) { tick(dt); },

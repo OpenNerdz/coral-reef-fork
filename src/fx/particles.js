@@ -9,8 +9,14 @@ import { uniforms } from '../render/optics.js';
 import { rng } from '../core/noise.js';
 import { waveHeight } from '../world/waves.js';
 import { seabed } from '../world/layout.js';
+import { D, deepLight, torchAt } from '../render/depth-light.js';
 
-export function createMarineSnow(count = 4000) {
+/**
+ * The fine stuff always drifting in the water. Below the shallows it dims with the daylight like everything
+ * else and catches the torch (render/depth-light.js); `deep` makes a second, denser fall that only shows down
+ * there (fx/deep.js shows and hides it).
+ */
+export function createMarineSnow(count = 4000, { deep = false } = {}) {
   const box = vec3(18, 9, 18);
   const material = new THREE.SpriteNodeMaterial();
   material.transparent = true;
@@ -26,20 +32,23 @@ export function createMarineSnow(count = 4000) {
   );
   const at = mod(seed.mul(box).add(drift).sub(cameraPosition), box).sub(box.mul(0.5)).add(cameraPosition);
   material.positionNode = at;
-  const size = hash(k.add(31)).pow(3).mul(0.011).add(0.0032);
+  const size = deep ? hash(k.add(31)).pow(2).mul(0.014).add(0.004) : hash(k.add(31)).pow(3).mul(0.011).add(0.0032);
   material.scaleNode = vec2(size, size);
   const distance = length(at.sub(cameraPosition));
   const round = smoothstep(0.5, 0.12, length(uv().sub(0.5)));
   const fade = smoothstep(0.25, 0.9, distance).mul(smoothstep(9, 4, distance)).mul(smoothstep(0.02, -0.3, at.y));
   const twinkle = sin(t.mul(1.7).add(seed.x.mul(90))).mul(0.3).add(0.7);
-  material.colorNode = vec3(0.86, 0.98, 1.0);
+  // the daylight left at its depth (and the sky's: at night the specks are dark), and the torch's beam
+  const lit = vec3(0.86, 0.98, 1.0).mul(deepLight(at.y.negate().max(0))).mul(D.day.max(0.03));
+  material.colorNode = deep ? lit.mul(0.8).add(torchAt(at).mul(0.55)) : lit.add(torchAt(at).mul(0.45));
   // seen from above, nothing in the water may draw over the surface
-  material.opacityNode = round.mul(fade).mul(twinkle).mul(0.55).mul(smoothstep(0.02, -0.1, cameraPosition.y));
+  const show = deep ? smoothstep(0.05, 0.5, D.deep) : float(1);
+  material.opacityNode = round.mul(fade).mul(twinkle).mul(deep ? 0.6 : 0.55).mul(smoothstep(0.02, -0.1, cameraPosition.y)).mul(show);
   const sprite = new THREE.Sprite(material);
   sprite.count = count;
   sprite.frustumCulled = false;
   sprite.renderOrder = 6;
-  sprite.name = 'snow';
+  sprite.name = deep ? 'deep-snow' : 'snow';
   return sprite;
 }
 
@@ -58,6 +67,8 @@ export function createParticlePool(max = 900) {
   const material = new THREE.SpriteNodeMaterial();
   material.transparent = true;
   material.depthWrite = false;
+  // (they shine with the light around them: by night only the torch shows them)
+  material.userData.ambient = true;
   material.positionNode = d.xyz;
   // drops in the air are drawn out along their fall
   material.scaleNode = vec2(d.w, d.w.mul(s.w.add(1)));

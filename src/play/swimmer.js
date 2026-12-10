@@ -51,9 +51,10 @@ export function coralHeights(colonies) {
 
 /**
  * `obstacles(x, z, radius, out)` fills `out` with { x, z, r } circles you cannot walk through (tree trunks,
- * boulders). `platform(x, z)` is the height of any deck there (-Infinity for none). Both optional.
+ * boulders). `platform(x, z)` is the height of any deck there (-Infinity for none). `solids(position, radius,
+ * velocity)` pushes a swimmer out of anything solid under water (things.js). All optional.
  */
-export function createSwimmer({ camera, element, colonies, coralTop = coralHeights(colonies), obstacles = null, platform = null }) {
+export function createSwimmer({ camera, element, colonies, coralTop = coralHeights(colonies), obstacles = null, platform = null, solids = null }) {
   /** The ground under a walker: the island, or a deck they are already up on (or one small step below). */
   const footing = (x, z, feet) => {
     const ground = floorAt(x, z);
@@ -272,6 +273,17 @@ export function createSwimmer({ camera, element, colonies, coralTop = coralHeigh
       }
     }
 
+    // A rock face is not a path: ground that rises faster than about 50 degrees turns you along it.
+    if (grounded) {
+      const f0 = footing(x0, z0, position.y - STAND);
+      const tooSteep = (x, z) => footing(x, z, position.y - STAND) - f0 > Math.hypot(x - x0, z - z0) * 1.2 + 0.04;
+      if (tooSteep(position.x, position.z)) {
+        if (!tooSteep(position.x, z0)) position.z = z0;
+        else if (!tooSteep(x0, position.z)) position.x = x0;
+        else { position.x = x0; position.z = z0; }
+      }
+    }
+
     const feet = position.y - STAND;
     const floor = footing(position.x, position.z, feet);
     if (feet <= floor + 0.02 || (grounded && feet < floor + 0.45 && velocity.y <= 0)) {
@@ -279,8 +291,10 @@ export function createSwimmer({ camera, element, colonies, coralTop = coralHeigh
       if (!grounded) emit('landed', { at: position, speed: -velocity.y, wet: floor < wy });
       grounded = true;
       velocity.y = 0;
-      position.y = damp(position.y, floor + STAND, 22, dt);
-      if (position.y < floor + STAND - 0.3) position.y = floor + STAND - 0.3;
+      // (standing up out of the water is a push up through it, not a jolt: there the eye rises at most 2.4 m/s)
+      const eased = damp(position.y, floor + STAND, 22, dt);
+      position.y = wading > 0.25 && eased > position.y ? Math.min(eased, position.y + 2.4 * dt) : eased;
+      if (position.y < floor + STAND - (wading > 0.25 ? 0.6 : 0.3)) position.y = floor + STAND - (wading > 0.25 ? 0.6 : 0.3);
     } else grounded = false;
 
     // footfalls
@@ -399,12 +413,15 @@ export function createSwimmer({ camera, element, colonies, coralTop = coralHeigh
       setState('land');
       grounded = false;
     } else if (position.y < wy - 0.02) {
-      const floor = Math.max(ground + 0.65, coralTop(position.x, position.z) + 0.36);
+      // (-99 is the coral maps' "nothing here": now that the floor goes far deeper than that, it must not be one)
+      const top = coralTop(position.x, position.z);
+      const floor = Math.max(ground + 0.65, top > -98 ? top + 0.36 : -Infinity);
       if (position.y < floor) {
         position.y = damp(position.y, Math.min(floor, -0.6), 7, dt);
         if (velocity.y < 0) velocity.y *= Math.exp(-8 * dt);
       }
-      if (position.y < -14) { position.y = -14; velocity.y = Math.max(0, velocity.y); }
+      // wrecks, arches, rocks: whatever stands on the floor that you cannot swim through
+      if (solids) solids(position, 0.42, velocity);
     }
     edge(dt);
 
@@ -412,7 +429,8 @@ export function createSwimmer({ camera, element, colonies, coralTop = coralHeigh
     if (state === 'under') {
       breath -= dt * (input.boost ? 1.5 : 1);
       if (breath <= 0 && position.y < wy - 0.8) {
-        breath = 4.5 + Math.random() * 2.5;
+        // (quicker when afraid: fx/deep.js sets breathRate)
+        breath = (4.5 + Math.random() * 2.5) / Math.max(1, api.breathRate);
         emit('breath', { at: position, forward });
       }
     }
@@ -430,7 +448,9 @@ export function createSwimmer({ camera, element, colonies, coralTop = coralHeigh
     if (away > WORLD_RADIUS + 20) { position.x = HOME.x + (ox / away) * (WORLD_RADIUS + 20); position.z = HOME.z + (oz / away) * (WORLD_RADIUS + 20); }
   }
 
-  return {
+  const api = {
+    /** How much faster than at rest you breathe (1 calm; fx/deep.js raises it when something is after you). */
+    breathRate: 1,
     input,
     buttons,
     position,
@@ -528,4 +548,5 @@ export function createSwimmer({ camera, element, colonies, coralTop = coralHeigh
       }
     },
   };
+  return api;
 }

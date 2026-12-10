@@ -3,19 +3,29 @@
 // stilts along a jetty, a dhoni riding at anchor and terns overhead. Far islets on the horizon, cheaper.
 import * as THREE from 'three/webgpu';
 import {
-  Fn, vec2, vec3, float, color, attribute, uv, fract, positionWorld, positionLocal, cameraPosition, mix, smoothstep, texture,
-  abs, length, sin, cos, select, uniformArray, max,
+  Fn, vec2, vec3, float, color, attribute, fract, positionWorld, positionLocal, cameraPosition, mix, smoothstep, texture,
+  abs, length, sin, cos, select, uniformArray, max, dot, step, screenCoordinate, normalWorldGeometry, normalize,
 } from 'three/tsl';
 import { rng, smooth } from '../core/noise.js';
 import { uniforms } from '../render/optics.js';
-import { detailTexture } from '../render/surface-detail.js';
+import { W } from './weather-uniforms.js';
+import { detailTexture, detailSlopeTexture, toViewNormal } from '../render/surface-detail.js';
 import { ISLAND, HOME } from './layout.js';
 import { ISLANDS } from './archipelago.js';
 import { waveHeightNode } from './waves.js';
-import { beachWidth, groundHeight, placeAt, reefFloor, spoke, openAt, trailAt } from './isle-shape.js';
-import { createForest } from './forest.js';
+import { beachWidth, groundHeight, placeAt, reefFloor, spoke, openAt, trailAt, seaCliff } from './isle-shape.js';
+import { createForest } from './jungle.js';
+import { jungleUniforms } from './jungle-material.js';
+import { LAND_SHADOW } from './jungle-shadow.js';
+import { TIER } from '../core/config.js';
 import { createUndergrowth } from './undergrowth.js';
+import { setTreeSource, setCliffSource } from './ground-plan.js';
+import { LAND_REAL, nightEye } from './ground-material.js';
 import { PlantBuilder, plantMaterial, lin } from './foliage.js';
+import { createResort } from './jetty.js';
+import { createDhoni } from './dhoni.js';
+import { rockLook, createCliffRocks } from './cliffs.js';
+import { createCliffFace } from './cliff-face.js';
 
 const V = (x = 0, y = 0, z = 0) => new THREE.Vector3(x, y, z);
 
@@ -28,15 +38,18 @@ function islandGround(isle, { shadow = null }) {
   const home = isle.kind === 'home';
   const floor = home ? reefFloor : null;
   const span = isle.r * 2 * Math.PI;
-  const segments = Math.min(1024, Math.max(160, Math.round(span / (home ? 1.0 : 1.5) / 16) * 16));
+  const segments = Math.min(1024, Math.max(160, Math.round(span / (home ? 1.0 : 1.5) / 32) * 32));
   const under = home
-    ? [-34, -26, -20, -16, -13, -10.5, -8.4, -6.6, -5.1, -3.9, -2.9, -2.1, -1.45, -0.9, -0.42]
+    ? [-22, -20, -18.2, -16.5, -14.8, -13.2, -11.6, -10, -8.4, -6.6, -5.1, -3.9, -2.9, -2.1, -1.45, -0.9, -0.42]
     : [-205, -170, -140, -116, -96, -80, -66, -54, -44, -35, -28, -22, -17.5, -14, -11, -8.6, -6.6, -5.1, -3.9, -2.9, -2.1, -1.45, -0.9, -0.42];
   const beach = [0, 0.035, 0.075, 0.12, 0.17, 0.23, 0.3, 0.38, 0.47, 0.56, 0.66, 0.76, 0.86, 0.94, 1];
-  const inland = [0.9, 2, 3.4, 5.2, 7.6];
+  // (on a high island closer, and further in: the sea cliffs rise within the first dozen metres behind the sand)
+  const inland = isle.high ? [0.5, 1.1, 1.7, 2.4, 3.1, 3.9, 4.7, 5.6, 6.6, 7.7, 8.9, 10.2, 11.6, 13.2] : [0.9, 2, 3.4, 5.2, 7.6];
   // the same number of rings on every spoke, so where the coast runs further out they are a little wider apart
   const deepest = isle.r * (1 + (isle.ragged ?? 0.42) * 0.9);
-  const core = Math.max(4, Math.ceil(deepest / 2));
+  const core = Math.max(4, Math.ceil(deepest / (isle.high ? 3.6 : 2)));
+  // on a high island the rings are closest together behind the shore, where the sea cliffs are
+  const inward = isle.high ? (t) => 0.4 * t + 0.6 * t * t : (t) => t;
   const rings = under.length + beach.length + inland.length + core;
   const position = new Float32Array(segments * rings * 3);
   const info = new Float32Array(segments * rings * 2);
@@ -49,7 +62,8 @@ function islandGround(isle, { shadow = null }) {
     const ss = [...under, ...beach.map((f) => f * w), ...inland.map((x) => w + x)];
     const last = Math.max(0, edge - w - inland[inland.length - 1]);
     const ds = ss.map((v) => edge - v);
-    for (let c = 1; c <= core; c++) ds.push(last * (1 - c / core));
+    for (let c = 1; c <= core; c++) ds.push(last * (1 - inward(c / core)));
+    const k0 = k;
     for (const d of ds) {
       const x = isle.x + Math.cos(a) * d, z = isle.z + Math.sin(a) * d;
       position[k * 3] = x;
@@ -62,14 +76,32 @@ function islandGround(isle, { shadow = null }) {
       open[k * 2 + 1] = trail;
       k++;
     }
+    // Where a sea cliff's own rock stands over the face (cliff-face.js), the ground's face is let down out of its
+    // way: lowered, it lies further back, and nowhere pokes out through the rock in front of it.
+    const cliff = isle.high ? Math.min(1, Math.max(0, (seaCliff(a, isle) - 0.1) / 0.2)) : 0;
+    if (cliff > 0) {
+      const last = under.length + beach.length + inland.length - 1;
+      const y = (r) => position[(k0 + r) * 3 + 1];
+      const lower = [];
+      for (let r = under.length + beach.length; r < last; r++) {
+        const up = (y(r) - y(r - 1)) / Math.max(0.05, ds[r - 1] - ds[r]), on = (y(r + 1) - y(r)) / Math.max(0.05, ds[r] - ds[r + 1]);
+        if (up > 0.9 && on > 0.9) lower.push(r);
+      }
+      for (const r of lower) position[(k0 + r) * 3 + 1] -= 3 * cliff;
+    }
   }
   const index = new Uint32Array(segments * (rings - 1) * 6);
   let t = 0;
+  // Below about twenty metres the open sea floor's own mesh takes over (seafloor.js): it follows the walls and
+  // the deeps far more closely than rings this far apart can. Those quads are left empty here (collapsed to a
+  // point, so every spoke keeps its place in the list and the sectors below can still be cut from it).
+  const deep = (k) => position[k * 3 + 1] < -24;
   for (let i = 0; i < segments; i++) {
     const i2 = (i + 1) % segments;
     for (let j = 0; j < rings - 1; j++) {
       const a = i * rings + j, b = i2 * rings + j;
-      index.set([a, a + 1, b, b, a + 1, b + 1], t);
+      if (!home && deep(a) && deep(a + 1) && deep(b) && deep(b + 1)) index.fill(a, t, t + 6);
+      else index.set([a, a + 1, b, b, a + 1, b + 1], t);
       t += 6;
     }
   }
@@ -80,13 +112,63 @@ function islandGround(isle, { shadow = null }) {
   g.setIndex(new THREE.BufferAttribute(index, 1));
   g.computeVertexNormals();
   g.computeBoundingSphere();
-  const mesh = new THREE.Mesh(g, shadow ? groundMaterial(shadow) : (isletGround ??= groundMaterial(null)));
-  mesh.name = 'island-ground';
-  return mesh;
+  // Cut into sectors like a cake, each its own mesh over the same vertices, so the renderer can leave out the
+  // parts of an island that are behind you or off to the side. And each has a coarse set of triangles for when
+  // the island is far off: every fourth spoke and second ring, and none of the sea bed that the water hides.
+  const material = shadow ? groundMaterial(shadow, home) : (isletGround ??= groundMaterial(null));
+  const SECTORS = isle.high ? 16 : 8, per = segments / SECTORS;
+  const shallow = Math.max(0, under.findIndex((d) => d >= -3.9));
+  const ringsFar = [];
+  for (let j = shallow; j < rings - 1; j += 2) ringsFar.push(j);
+  ringsFar.push(rings - 1);
+  const meshes = [];
+  const piece = (indices) => {
+    const pg = new THREE.BufferGeometry();
+    for (const name of ['position', 'normal', 'aBeach', 'aOpen']) pg.setAttribute(name, g.getAttribute(name));
+    pg.setIndex(new THREE.BufferAttribute(indices, 1));
+    return pg;
+  };
+  // the far island: one mesh, one draw
+  {
+    const far = new Uint32Array((segments / 4) * (ringsFar.length - 1) * 6);
+    let f = 0;
+    for (let i = 0; i < segments; i += 4) {
+      const i2 = (i + 4) % segments;
+      for (let n = 0; n < ringsFar.length - 1; n++) {
+        const a = i * rings + ringsFar[n], a1 = i * rings + ringsFar[n + 1], b = i2 * rings + ringsFar[n], b1 = i2 * rings + ringsFar[n + 1];
+        far.set([a, a1, b, b, a1, b1], f);
+        f += 6;
+      }
+    }
+    const coarse = piece(far);
+    coarse.boundingSphere = g.boundingSphere;
+    const mesh = new THREE.Mesh(coarse, material);
+    mesh.name = 'island-ground';
+    mesh.matrixAutoUpdate = false;
+    mesh.userData.far = true;
+    meshes.push(mesh);
+  }
+  for (let q = 0; q < SECTORS; q++) {
+    const full = piece(index.subarray(q * per * (rings - 1) * 6, (q + 1) * per * (rings - 1) * 6));
+    // the sector's own bounds, from its own vertices
+    const box = new THREE.Box3(), v = new THREE.Vector3();
+    for (let i = q * per; i <= (q + 1) * per; i++) for (let j = 0; j < rings; j++) {
+      const o = ((i % segments) * rings + j) * 3;
+      box.expandByPoint(v.set(position[o], position[o + 1], position[o + 2]));
+    }
+    full.boundingSphere = box.getBoundingSphere(new THREE.Sphere());
+    const mesh = new THREE.Mesh(full, material);
+    mesh.name = 'island-ground';
+    mesh.matrixAutoUpdate = false;
+    meshes.push(mesh);
+  }
+  return meshes;
 }
 
 let isletGround = null;
-function groundMaterial(shadow) {
+/** The real land shadows' box, for the ground to hand its painted shade over to them (see jungle-shadow.js). */
+// (shared with what lies on the ground: ground-material.js)
+function groundMaterial(shadow, home = false) {
   const m = new THREE.MeshStandardNodeMaterial({ roughness: 0.95 });
   const wp = positionWorld;
   const beach = attribute('aBeach', 'vec2');
@@ -99,7 +181,12 @@ function groundMaterial(shadow) {
     const fine = texture(detail, wp.xz.mul(1.3)).a;
     const patch = texture(detail, wp.xz.mul(0.05)).b;
     const s = beach.x, w = beach.y;
-    const dry = mix(color('#efe8d6'), color('#fcfaf2'), smoothstep(0.3, 0.75, patch)).mul(grain.mul(0.1).add(fine.mul(0.06)).add(0.9));
+    const rocky = float(0).toVar();
+    // dry sand: pale coral sand, warmer in drifts, flecked with shell grit and darker grains
+    const grit = texture(detail, wp.xz.mul(5.3)).a;
+    const dry = mix(color('#dccfb2'), color('#efe6d0'), smoothstep(0.3, 0.75, patch)).mul(grain.mul(0.1).add(fine.mul(0.08)).add(0.87)).toVar();
+    dry.assign(mix(dry, color('#b9a98a'), smoothstep(0.66, 0.84, grit).mul(0.42)));
+    dry.assign(mix(dry, color('#fffdf6'), smoothstep(0.2, 0.08, grit).mul(0.45)));
     // the wet band the swash keeps dark, with a ragged top
     const wetTop = float(0.27).add(texture(detail, wp.xz.mul(0.09)).b.sub(0.5).mul(0.24));
     const wet = mix(color('#c3b28b'), color('#d2c3a0'), patch);
@@ -117,39 +204,106 @@ function groundMaterial(shadow) {
     const openTrail = attribute('aOpen', 'vec2');
     const open = openTrail.x;
     const litter = texture(detail, wp.xz.mul(0.55));
-    const soil = mix(color('#3a3122'), color('#5a4c33'), patch);
+    // (dark humus: what lies on it, ground-litter.js, is lighter)
+    const soil = mix(color('#2b2419'), color('#433727'), patch);
     const leaves = mix(mix(color('#6b5230'), color('#8a6c3a'), litter.a), color('#4f4a26'), smoothstep(0.45, 0.7, litter.b));
-    const floor = mix(soil, leaves, smoothstep(0.3, 0.62, texture(detail, wp.xz.mul(1.9)).g.add(litter.b.mul(0.5)))).toVar();
+    const floor = mix(soil, leaves, smoothstep(0.42, 0.62, texture(detail, wp.xz.mul(1.9)).a.mul(0.6).add(litter.b.mul(0.55)))).toVar();
+    // the mat itself, close to: two layers of leaf-sized cells drawn out along different ways, each leaf its own
+    // shade, dark in the gaps where they overlap and soil shows (the loose leaves of ground-litter.js lie on it)
+    const lc = vec2(wp.x.mul(0.8).add(wp.z.mul(0.6)), wp.z.mul(0.8).sub(wp.x.mul(0.6)));
+    const leafA = texture(detail, lc.mul(vec2(2.3, 4.6)));
+    const leafB = texture(detail, lc.mul(vec2(4.4, 2.2)).add(0.37));
+    const gaps = smoothstep(0.42, 0.62, max(leafA.g, leafB.g).sub(litter.b.mul(0.25)));
+    const shadeLeaf = mix(leafA.b, leafB.a, 0.5);
+    const mat = mix(color('#3f3123'), color('#6a553b'), shadeLeaf).mul(mix(float(1), float(0.5), gaps));
+    const close = smoothstep(float(30 * TIER.plantRange), float(8), length(wp.xz.sub(cameraPosition.xz)));
+    floor.assign(mix(floor, mat, close.mul(0.65)));
+    // crumbs of darker and paler earth, so bare soil is not one flat brown
+    floor.assign(mix(floor, color('#2c2519'), smoothstep(0.62, 0.8, texture(detail, wp.xz.mul(4.1)).a).mul(0.4)));
     const ragged = texture(detail, wp.xz.mul(0.16)).b.sub(0.5);
     const moss = smoothstep(4, 11, wp.y.add(ragged.mul(6))).mul(smoothstep(0.42, 0.6, texture(detail, wp.xz.mul(0.07).add(0.4)).b));
     floor.assign(mix(floor, mix(color('#3f5a24'), color('#587630'), fine), moss.mul(0.7)));
     // glades and the verges of paths are grass; the middle of a path is trodden earth and sand
-    const grassy = smoothstep(0.25, 0.7, open.add(ragged.mul(0.5)));
+    // (in patches where the light gets in: elsewhere along a path through the wood the litter carries on)
+    const grassy = smoothstep(0.25, 0.7, open.add(ragged.mul(0.5))).mul(mix(smoothstep(0.38, 0.62, texture(detail, wp.xz.mul(0.09).add(0.73)).b), float(1), smoothstep(0.6, 0.9, open)));
     floor.assign(mix(floor, mix(color('#3f5a20'), color('#5f7a2e'), grain), grassy.mul(0.85)));
     const trod = smoothstep(0.78, 0.97, openTrail.y.add(ragged.mul(0.16))).mul(smoothstep(0.2, 0.45, texture(detail, wp.xz.mul(0.33)).a.add(0.2)));
-    floor.assign(mix(floor, mix(color('#a08a62'), color('#c4b48e'), fine), trod.mul(0.8)));
+    // (packed earth, not sand: the leaves are only worn off it)
+    floor.assign(mix(floor, mix(color('#4d3d2b'), color('#6b5840'), fine), trod.mul(0.65)));
+    // Far off, the undergrowth is not drawn plant by plant (undergrowth.js plants round the eye): the floor
+    // takes its colour, so a distant forest shows a green understory between its trunks, not bare soil.
+    const farFloor = smoothstep(float(50 * TIER.plantRange), float(95 * TIER.plantRange), length(wp.xz.sub(cameraPosition.xz)));
+    floor.assign(mix(floor, mix(color('#1f3a14'), color('#35561f'), litter.a), farFloor.mul(0.9).mul(float(1).sub(trod.mul(0.8)))));
+    // high ground is open: wind-cropped grass and fern, not leaf litter
+    floor.assign(mix(floor, mix(color('#4f6b28'), color('#7d8f3c'), grain), smoothstep(28, 70, wp.y.add(ragged.mul(30))).mul(0.85)));
     floor.mulAssign(fine.mul(0.3).add(0.82));
     c.assign(mix(c, floor, smoothstep(-0.8, 1.4, toVeg.add(texture(detail, wp.xz.mul(0.21)).b.sub(0.5).mul(2.6)))));
+    // Rock wherever the ground is too steep to hold soil: sea cliffs, crags and the risers between benches
+    // (cliffs.js: bedded, jointed, stained, green on its ledges). Under a sea cliff the narrow shore is a
+    // wave-cut platform of the same rock, with sand lying in its hollows.
+    const n0 = normalWorldGeometry;
+    const steep = float(1).sub(n0.y);
+    const platform = smoothstep(6.5, 4.2, w).mul(smoothstep(-9, -3, s)).mul(smoothstep(w.add(0.5), w.sub(0.5), s)).mul(smoothstep(0.38, 0.55, patch));
+    rocky.assign(max(smoothstep(0.27, 0.4, steep.add(patch.sub(0.5).mul(0.1))).mul(smoothstep(0.3, 1.2, wp.y)), platform.mul(0.9)));
+    c.assign(mix(c, rockLook(wp, n0), rocky));
     // Shade: what the trees cast on the sand (painted once, see shadowMap), and under the canopy a general
     // gloom broken by flecks of sun that drift as the leaves move.
     const fleck = smoothstep(0.56, 0.72, texture(detail, wp.xz.mul(0.19).add(vec2(uniforms.time.mul(0.003), uniforms.time.mul(-0.002)))).b);
-    const gloom = smoothstep(1, 9, toVeg).mul(float(1).sub(grassy.mul(0.8))).mul(float(1).sub(fleck.mul(0.85))).mul(0.62);
+    const gloom = smoothstep(1, 9, toVeg).mul(float(1).sub(rocky.mul(0.85))).mul(float(1).sub(grassy.mul(0.8))).mul(float(1).sub(fleck.mul(0.85))).mul(0.62);
     const cast = shadow ? texture(shadow.texture, wp.xz.sub(vec2(shadow.min[0], shadow.min[1])).div(shadow.size)).r : float(0);
-    c.assign(c.mul(mix(vec3(1), vec3(0.4, 0.45, 0.55), max(cast, gloom))));
+    // where the sun's real shadows reach (TIER.landShadow, jungle-shadow.js) they do the casting, and the gloom
+    // is kept only for the sky the canopy hides
+    const real = LAND_REAL.on.mul(float(1).sub(smoothstep(LAND_REAL.box.mul(0.75), LAND_REAL.box.mul(0.97), length(wp.xz.sub(LAND_REAL.centre)))));
+    // (the painted shade is a plan of the canopy: it says nothing true about a cliff face, so rock keeps none of it)
+    c.assign(c.mul(mix(vec3(1), vec3(0.4, 0.45, 0.55), max(cast.mul(float(1).sub(rocky)).mul(float(1).sub(real)), gloom.mul(float(1).sub(real.mul(0.8)))))));
     // under water it settles to the colour of the reef flat's sand
     c.assign(mix(c, color('#d8cfb2'), smoothstep(-0.12, -0.9, wp.y)));
     // out on the reef flat: weed beds and low coral heads as dark mottled patches, rubble between them
     const bed = smoothstep(0.52, 0.66, texture(detail, wp.xz.mul(0.031).add(0.27)).b.add(texture(detail, wp.xz.mul(0.11)).b.mul(0.35)).sub(0.12));
     const heads = smoothstep(0.5, 0.75, texture(detail, wp.xz.mul(0.6)).g);
     const reefy = mix(mix(color('#6f7552'), color('#8a7a52'), heads), color('#5c6d4c'), smoothstep(0.4, 0.7, texture(detail, wp.xz.mul(0.23)).a));
-    c.assign(mix(c, reefy.mul(fine.mul(0.5).add(0.7)), bed.mul(smoothstep(-0.9, -1.5, wp.y)).mul(0.85)));
+    if (!home) c.assign(mix(c, reefy.mul(fine.mul(0.5).add(0.7)), bed.mul(smoothstep(-0.9, -1.5, wp.y)).mul(0.85)));
+    // rain darkens everything above the waterline; it dries out again afterwards
+    c.assign(c.mul(mix(float(1), float(0.62), W.wet.mul(smoothstep(-0.05, 0.25, wp.y)))));
     // foam lace riding the edge of each wave
     const lace = smoothstep(0.38, 0.64, texture(detail, wp.xz.mul(0.85).add(vec2(uniforms.time.mul(0.011), 0))).b);
     const foam = smoothstep(-0.06, -0.01, edge).mul(smoothstep(0.075, 0.012, edge)).mul(lace.mul(0.65).add(0.35));
     c.assign(mix(c, vec3(1.0, 1.0, 0.97), foam.mul(0.9)));
     return c;
   })();
-  m.roughnessNode = mix(float(0.4), float(0.96), smoothstep(0.08, 0.32, edge));
+  // (above the water only: the sea has its own night)
+  m.emissiveNode = nightEye(m.colorNode).mul(smoothstep(-0.3, 0.1, positionWorld.y));
+  m.roughnessNode = mix(mix(float(0.4), float(0.96), smoothstep(0.08, 0.32, edge)), float(0.32), W.wet.mul(0.75));
+  // Relief the light can catch: wind ripples in patches on the dry sand, lumps and crumbs in the earth under
+  // the trees, knobs and cracks on rock. None of it is geometry; it costs a few texture reads.
+  m.normalNode = Fn(() => {
+    const n0 = normalWorldGeometry;
+    const slopes = detailSlopeTexture();
+    const inland = smoothstep(-0.8, 1.4, beach.x.sub(beach.y));
+    const steep = smoothstep(0.27, 0.4, float(1).sub(n0.y)).mul(smoothstep(0.3, 1.2, wp.y));
+    const patch = texture(detail, wp.xz.mul(0.05)).b;
+    const platform = smoothstep(6.5, 4.2, beach.y).mul(smoothstep(-9, -3, beach.x)).mul(smoothstep(beach.y.add(0.5), beach.y.sub(0.5), beach.x)).mul(smoothstep(0.38, 0.55, patch));
+    const rockN = max(steep, platform.mul(0.9));
+    const dryness = smoothstep(0.25, 0.6, wp.y);
+    // ripples a hand's width apart, wandering, only where the wind has had the sand to itself
+    const wander = texture(detail, wp.xz.mul(0.11)).b.mul(11);
+    const phase = wp.x.mul(0.55).add(wp.z.mul(0.83)).mul(46).add(wander);
+    const rippled = smoothstep(0.4, 0.62, texture(detail, wp.xz.mul(0.037).add(0.4)).b).mul(dryness).mul(float(1).sub(inland));
+    const ripple = cos(phase).mul(0.3).mul(rippled);
+    const a = texture(slopes, wp.xz.mul(0.9)).rg.mul(2).sub(1), b = texture(slopes, wp.xz.mul(4.7)).rg.mul(2).sub(1);
+    const lumps = mix(float(0.16), float(0.34), inland).mul(float(1).sub(steep));
+    const tilt = a.mul(lumps).add(b.mul(lumps.mul(0.7))).add(vec2(ripple.mul(0.55), ripple.mul(0.83)));
+    const soft = normalize(n0.sub(vec3(tilt.x, 0, tilt.y)));
+    const hard = rockLook(wp, n0, { normal: true });
+    return toViewNormal(normalize(mix(soft, hard, rockN)));
+  })();
+  if (home) {
+    // Out past the shallows the reef's own sea floor takes over (terrain.js): this mesh thins out to nothing
+    // through a screen-door fade, so there is no line where one ends and the other begins.
+    const noise = fract(fract(dot(screenCoordinate.xy, vec2(0.06711056, 0.00583715))).mul(52.9829189));
+    m.opacityNode = step(noise, smoothstep(-20, -13.5, beach.x));
+    m.alphaTest = 0.5;
+  }
   return m;
 }
 
@@ -232,186 +386,6 @@ function beachLitter(isle, toward) {
   return mesh;
 }
 
-/** A hip roof: broad eaves, short ridge, a gentle sag, and a ragged fringe of thatch hanging off the edge. */
-function roofGeometry(hx, hz, ridge, rise, seed) {
-  const r = rng(seed);
-  const position = [], uvs = [], index = [];
-  const sides = [
-    [[-1, 1], [1, 1]], [[1, 1], [1, -1]], [[1, -1], [-1, -1]], [[-1, -1], [-1, 1]],
-  ];
-  const rows = 6, cols = 12;
-  const at = (sx, sz, t) => [sx * (hx + (ridge - hx) * t), rise * Math.pow(t, 1.18), sz * (hz + (0.02 - hz) * t)];
-  const push = (p, u, v) => { position.push(...p); uvs.push(u, v); return position.length / 3 - 1; };
-  for (const [[ax, az], [bx, bz]] of sides) {
-    const base = position.length / 3;
-    const width = Math.hypot((bx - ax) * hx, (bz - az) * hz);
-    for (let j = 0; j <= rows; j++) {
-      const t = j / rows;
-      const p0 = at(ax, az, t), p1 = at(bx, bz, t);
-      for (let i = 0; i <= cols; i++) {
-        const k = i / cols;
-        push([p0[0] + (p1[0] - p0[0]) * k, p0[1] + (p1[1] - p0[1]) * k, p0[2] + (p1[2] - p0[2]) * k], k * width, t * 3);
-      }
-    }
-    const w = cols + 1;
-    for (let j = 0; j < rows; j++) for (let i = 0; i < cols; i++) {
-      const q = base + j * w + i;
-      index.push(q, q + 1, q + w, q + 1, q + w + 1, q + w);
-    }
-    // fringe
-    const n = Math.round(width * 7);
-    const e0 = at(ax, az, 0), e1 = at(bx, bz, 0);
-    const lerp = (k, drop) => [e0[0] + (e1[0] - e0[0]) * k, -drop, e0[2] + (e1[2] - e0[2]) * k];
-    for (let i = 0; i < n; i++) {
-      const k0 = i / n, k1 = (i + 1) / n;
-      const q0 = push(lerp(k0, 0), k0 * width, 0.1), q1 = push(lerp(k1, 0), k1 * width, 0.1);
-      const q2 = push(lerp((k0 + k1) / 2, 0.14 + r() * 0.24), ((k0 + k1) / 2) * width, -0.2);
-      index.push(q0, q2, q1);
-    }
-  }
-  const g = new THREE.BufferGeometry();
-  g.setAttribute('position', new THREE.Float32BufferAttribute(position, 3));
-  g.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
-  g.setIndex(index);
-  g.computeVertexNormals();
-  return g;
-}
-
-/** Join indexed position/normal/uv geometries. (Three's helper imports a second copy of the library.) */
-function mergeGeometries(list) {
-  const names = ['position', 'normal', 'uv'];
-  const parts = { position: [], normal: [], uv: [] };
-  const index = [];
-  let base = 0;
-  for (const g of list) {
-    for (const name of names) for (const v of g.attributes[name].array) parts[name].push(v);
-    for (const i of g.index.array) index.push(i + base);
-    base += g.attributes.position.count;
-  }
-  const out = new THREE.BufferGeometry();
-  for (const name of names) out.setAttribute(name, new THREE.Float32BufferAttribute(parts[name], name === 'uv' ? 2 : 3));
-  out.setIndex(index);
-  return out;
-}
-
-/** Water villas on a curving jetty, with one larger pavilion at the end. Merged into one mesh per material. */
-function villas() {
-  const grain = texture(detailTexture(), positionWorld.xz.mul(0.9).add(positionWorld.y.mul(0.6))).a;
-  const mat = (hex, rough = 0.85, lift = 0.1) => {
-    const m = new THREE.MeshStandardNodeMaterial({ roughness: rough });
-    m.colorNode = color(hex).mul(grain.mul(0.4).add(0.8));
-    m.emissiveNode = color(hex).mul(lift);
-    return m;
-  };
-  const thatch = new THREE.MeshStandardNodeMaterial({ roughness: 1, side: THREE.DoubleSide });
-  const straw = texture(detailTexture(), uv().mul(vec2(2.4, 0.16))).a;
-  const courses = fract(uv().y.mul(2.6).add(straw.mul(0.5)));
-  const weather = texture(detailTexture(), uv().mul(vec2(0.09, 0.13))).b;
-  thatch.colorNode = mix(color('#4c3222'), color('#a8805a'), smoothstep(0.25, 0.8, straw))
-    .mul(courses.mul(0.34).add(0.78)).mul(weather.mul(0.5).add(0.74));
-  thatch.emissiveNode = color('#3a2415').mul(0.12);
-  const timber = mat('#b8916a', 0.8, 0.16);
-  const deck = mat('#9c7a58');
-  const post = mat('#5f4a38');
-  const white = mat('#efe7d6', 0.7, 0.14);
-  const glass = new THREE.MeshStandardNodeMaterial({ roughness: 0.06, metalness: 0.35 });
-  glass.colorNode = color('#2b4c5c');
-  glass.emissiveNode = color('#6fa8c8').mul(0.22);
-
-  const bins = new Map();
-  const frame = new THREE.Matrix4();
-  const local = new THREE.Matrix4(), q = new THREE.Quaternion(), e = new THREE.Euler();
-  const put = (material, geometry, x, y, z, { sx = 1, sy = 1, sz = 1, ry = 0, rx = 0 } = {}) => {
-    local.compose(V(x, y, z), q.setFromEuler(e.set(rx, ry, 0)), V(sx, sy, sz));
-    const g = geometry.clone().applyMatrix4(local).applyMatrix4(frame);
-    if (!bins.has(material)) bins.set(material, []);
-    bins.get(material).push(g);
-  };
-  const cube = new THREE.BoxGeometry(1, 1, 1);
-  const box = (material, x, y, z, sx, sy, sz, ry = 0, rx = 0) => put(material, cube, x, y, z, { sx, sy, sz, ry, rx });
-
-  // the jetty leaves from the top of the beach, wherever this island's coast has put it
-  const a0 = Math.atan2(0.78, 0.4);
-  const foot = placeAt(a0, beachWidth(a0, ISLAND) * 0.82, ISLAND);
-  const start = V(foot.x, 0, foot.z);
-  const out = V(Math.cos(a0), 0, Math.sin(a0));
-  const along = V(-out.z, 0, out.x);
-  const reach = foot.edge - foot.d + 24;
-  const curve = new THREE.QuadraticBezierCurve3(start, start.clone().addScaledVector(out, reach), start.clone().addScaledVector(out, reach + 22).addScaledVector(along, -30));
-  // what of this can be walked on, and what is in the way: the walkway, each villa's deck, each hut
-  const decks = { path: [], half: 0.9, y: 1.23, pads: [], walls: [] };
-  const steps = 34;
-  for (let i = 0; i <= steps; i++) { const p = curve.getPoint(i / steps); decks.path.push(p.x, p.z); }
-  for (let i = 0; i < steps; i++) {
-    const a = curve.getPoint(i / steps), b = curve.getPoint((i + 1) / steps);
-    const mid = a.clone().add(b).multiplyScalar(0.5);
-    const ry = Math.atan2(b.x - a.x, b.z - a.z);
-    box(deck, mid.x, 1.15, mid.z, 1.8, 0.16, a.distanceTo(b) * 1.08, ry);
-    if (i % 2 === 0) for (const s of [-0.75, 0.75]) box(post, mid.x + Math.cos(ry) * s, -0.2, mid.z - Math.sin(ry) * s, 0.17, 2.7, 0.17, ry);
-  }
-
-  const roof = roofGeometry(3.5, 3.4, 1.05, 2.5, 5);
-  const villa = (at, ry, size = 1) => {
-    frame.compose(at, new THREE.Quaternion().setFromAxisAngle(V(0, 1, 0), ry), V(size, size, size));
-    for (const x of [-2.5, 0, 2.5]) for (const z of [-2.2, 0.4, 3.1]) box(post, x, -0.3, z, 0.2, 3.2, 0.2);
-    box(deck, 0, 1.34, 0.45, 5.8, 0.18, 6.3);
-    box(white, 0, 1.2, 0.45, 5.86, 0.12, 6.36);
-    box(timber, 0, 2.52, -0.75, 4.5, 2.2, 3.4);
-    // sliding glass doors looking out to sea, with pale frames
-    box(glass, 0, 2.4, 0.97, 3.5, 1.85, 0.05);
-    for (const x of [-1.75, -0.875, 0, 0.875, 1.75]) box(white, x, 2.4, 1.0, 0.07, 1.95, 0.05);
-    box(white, 0, 3.36, 1.0, 3.6, 0.1, 0.06);
-    for (const side of [-1, 1]) {
-      for (const z of [-1.6, -0.2]) {
-        box(glass, side * 2.265, 2.55, z, 0.04, 1.0, 0.75);
-        box(white, side * 2.28, 3.09, z, 0.04, 0.09, 0.9);
-        box(white, side * 2.28, 2.01, z, 0.04, 0.09, 0.9);
-      }
-    }
-    // veranda posts carry the deep eaves
-    for (const x of [-2.7, -0.95, 0.95, 2.7]) box(post, x, 2.55, 2.95, 0.12, 2.3, 0.12);
-    for (const x of [-2.7, 2.7]) for (const z of [0.6, -2.3]) box(post, x, 2.55, z, 0.12, 2.3, 0.12);
-    box(post, 0, 3.66, 2.95, 5.6, 0.12, 0.14);
-    put(thatch, roof, 0, 3.62, 0.05);
-    box(post, 0, 6.12, 0.05, 2.3, 0.14, 0.16);
-    // rail and a ladder down into the lagoon
-    for (let x = -2.7; x <= 2.71; x += 0.45) if (Math.abs(x) > 0.5) box(post, x, 1.8, 3.5, 0.05, 0.75, 0.05);
-    for (const x of [-1.65, 1.65]) box(deck, x, 2.18, 3.5, 2.2, 0.08, 0.1);
-    for (const x of [-0.32, 0.32]) box(post, x, 0.55, 3.75, 0.06, 2.0, 0.06, 0, -0.18);
-    for (let y = 0.2; y < 1.3; y += 0.27) box(deck, 0, y, 3.75 - (y - 0.55) * 0.18, 0.62, 0.05, 0.12);
-  };
-
-  const up = V(0, 1, 0);
-  for (let i = 0; i < 8; i++) {
-    const t = 0.1 + i * 0.1;
-    const p = curve.getPoint(t), tan = curve.getTangent(t);
-    const s = i % 2 ? 1 : -1;
-    const side = V().crossVectors(up, tan).multiplyScalar(s * 5.6);
-    const ry = Math.atan2(side.x, side.z);
-    frame.identity();
-    box(deck, p.x + side.x * 0.42, 1.15, p.z + side.z * 0.42, 1.1, 0.14, 3.6, ry);
-    villa(p.clone().add(side), ry);
-    const dir = side.clone().normalize(), across = V(dir.z, 0, -dir.x);
-    decks.pads.push({ x: p.x + side.x * 0.42, z: p.z + side.z * 0.42, ux: dir.x, uz: dir.z, hu: 1.8, hv: 0.55, y: 1.22 });
-    decks.pads.push({ x: p.x + side.x + dir.x * 0.45, z: p.z + side.z + dir.z * 0.45, ux: dir.x, uz: dir.z, hu: 3.15, hv: 2.9, y: 1.43 });
-    for (const u of [-1.45, -0.05]) for (const v of [-1.25, 1.25]) {
-      decks.walls.push({ x: p.x + side.x + dir.x * u + across.x * v, z: p.z + side.z + dir.z * u + across.z * v, r: 1.0 });
-    }
-  }
-  const end = curve.getPoint(1), tan = curve.getTangent(1);
-  villa(end.clone().addScaledVector(tan, 5), Math.atan2(tan.x, tan.z), 1.65);
-
-  const group = new THREE.Group();
-  group.name = 'villas';
-  for (const [material, list] of bins) {
-    const mesh = new THREE.Mesh(mergeGeometries(list), material);
-    group.add(mesh);
-    list.forEach((g) => g.dispose());
-  }
-  group.userData.decks = decks;
-  return group;
-}
-
 /** Height of the jetty or a villa deck under a point, or -Infinity where there is none. */
 function deckAt(decks, x, z) {
   let y = -Infinity;
@@ -428,54 +402,6 @@ function deckAt(decks, x, z) {
     if (dx * dx + dz * dz < decks.half * decks.half) return decks.y;
   }
   return y;
-}
-
-/** A small Maldivian dhoni: curved stem, white hull, blue stripe, a thatched shade. */
-function dhoni() {
-  const group = new THREE.Group();
-  const hullGeo = (() => {
-    const m = new THREE.BufferGeometry();
-    const rows = 20, cols = 10;
-    const position = [], index = [], band = [];
-    for (let i = 0; i <= rows; i++) {
-      const t = i / rows, x = -3 + t * 6;
-      const beam = 0.95 * Math.pow(Math.sin(Math.min(0.97, t * 0.9 + 0.07) * Math.PI), 0.55);
-      const sheer = 0.55 + 0.35 * Math.pow(Math.abs(t - 0.45) * 2, 3);
-      for (let j = 0; j <= cols; j++) {
-        const a = (j / cols) * Math.PI - Math.PI / 2;
-        const z = Math.sin(a) * beam;
-        const y = sheer - Math.cos(a) * (sheer + 0.32) * (1 - 0.25 * Math.pow(t - 0.5, 2) * 4);
-        position.push(x, y, z);
-        band.push((y + 0.32) / (sheer + 0.32));
-      }
-    }
-    const w = cols + 1;
-    for (let i = 0; i < rows; i++) for (let j = 0; j < cols; j++) {
-      const a = i * w + j, b = a + 1, c = a + w, d = c + 1;
-      index.push(a, b, c, b, d, c);
-    }
-    m.setAttribute('position', new THREE.Float32BufferAttribute(position, 3));
-    m.setAttribute('aBand', new THREE.Float32BufferAttribute(band, 1));
-    m.setIndex(index);
-    m.computeVertexNormals();
-    return m;
-  })();
-  const hull = new THREE.MeshStandardNodeMaterial({ roughness: 0.45, side: THREE.DoubleSide });
-  const band = attribute('aBand', 'float');
-  hull.colorNode = mix(mix(color('#7a3b28'), color('#f2efe4'), smoothstep(0.32, 0.36, band)), color('#1c6fb8'), smoothstep(0.78, 0.8, band).mul(smoothstep(0.93, 0.91, band)));
-  group.add(new THREE.Mesh(hullGeo, hull));
-  const wood = new THREE.MeshStandardNodeMaterial({ color: '#a97c4e', roughness: 0.8 });
-  const canvas = new THREE.MeshStandardNodeMaterial({ color: '#d8c294', roughness: 0.95, side: THREE.DoubleSide });
-  // the planks, posts and stem in one mesh, the shade in another: three draws for the whole boat
-  const box = new THREE.BoxGeometry(1, 1, 1);
-  const m = new THREE.Matrix4();
-  const placed = (x, y, z, sx, sy, sz) => box.clone().applyMatrix4(m.makeScale(sx, sy, sz).setPosition(x, y, z));
-  const woodParts = [placed(-0.2, 0.46, 0, 4.6, 0.07, 1.4)];
-  for (const x of [-1.7, 0.7]) for (const z of [-0.7, 0.7]) woodParts.push(placed(x, 1.05, z, 0.07, 1.25, 0.07));
-  // the high curved stem
-  woodParts.push(new THREE.TubeGeometry(new THREE.QuadraticBezierCurve3(V(2.75, 0.4, 0), V(3.55, 0.9, 0), V(3.15, 2.0, 0)), 14, 0.08, 7));
-  group.add(new THREE.Mesh(mergeGeometries(woodParts), wood), new THREE.Mesh(placed(-0.5, 1.72, 0, 2.8, 0.08, 1.75), canvas));
-  return group;
 }
 
 /**
@@ -522,7 +448,7 @@ function terns(count = 7) {
   const moves = Array.from({ length: count }, () => new THREE.Vector4()); // bank, wing lift
   const poseNode = uniformArray(poses, 'vec4'), moveNode = uniformArray(moves, 'vec4');
   const white = new THREE.MeshStandardNodeMaterial({ color: '#f4f6f8', roughness: 0.7, side: THREE.DoubleSide });
-  white.emissiveNode = color('#8fa4bc').mul(0.35);
+  white.emissiveNode = color('#8fa4bc').mul(W.dome.mul(0.35));
   white.positionNode = Fn(() => {
     const id = attribute('aBird', 'float').toInt();
     const pose = poseNode.element(id), move = moveNode.element(id);
@@ -567,29 +493,67 @@ export function createIsland() {
   above.name = 'island-above';
   group.add(ground, above);
 
-  let decks = null;
+  let decks = null, resort = null;
+  // the loose rock of the high islands (cliffs.js), built with each one's ground
+  const rocks = new THREE.Group();
+  rocks.name = 'island-rocks';
+  group.add(rocks);
+  const rockSets = [];
+  // and the rock of their sea cliffs (cliff-face.js), built a piece at a time as you come near
+  const faceSets = [];
   const forest = createForest(ISLANDS, { home: HOME });
+  // what lies under each tree depends on the tree (ground-plan.js)
+  setTreeSource((x, z, r, out) => forest.trunksNear(x, z, r, out));
+  // and on the sea cliffs, on their ledges and over their brink
+  setCliffSource((x0, z0, x1, z1, ledges, vines) => { for (const face of faceSets) face.plantsIn(x0, z0, x1, z1, ledges, vines); });
   const undergrowth = createUndergrowth(ISLANDS);
   above.add(forest.group, undergrowth.group);
+  const pending = [];
   for (const isle of ISLANDS) {
     const home = isle.kind === 'home';
     const toward = new THREE.Vector2(HOME.x - isle.x, HOME.z - isle.z).normalize();
-    const casters = forest.casters(isle);
-    const shadow = casters ? shadowMap(casters, isle) : null;
-    ground.add(islandGround(isle, { shadow }));
+    // The home island's ground is built before the first picture. The others wait: you start under water at
+    // the reef, where none of them can be seen, and each is built in the frames that follow (or at once, if
+    // you are somehow already near it): see update().
+    const build = () => {
+      const casters = forest.casters(isle);
+      const shadow = casters ? shadowMap(casters, isle) : null;
+      for (const land of islandGround(isle, { shadow })) {
+        land.userData.isle = isle;
+        land.castShadow = land.receiveShadow = false;
+        land.updateMatrix();
+        ground.add(land);
+      }
+      if (isle.high) {
+        const set = createCliffRocks(isle);
+        rocks.add(set.group);
+        rockSets.push(set);
+        const face = createCliffFace(isle);
+        above.add(face.group);
+        faceSets.push(face);
+      }
+    };
+    if (home) build(); else pending.push({ isle, build });
     if (home) {
-      const resort = villas();
-      decks = resort.userData.decks;
-      above.add(beachLitter(isle, toward), resort);
+      resort = createResort();
+      decks = resort.decks;
+      above.add(beachLitter(isle, toward), resort.group);
     }
   }
 
-  const boat = dhoni();
+  const boat = createDhoni();
   const birds = terns();
   // the ground, the litter and the villas stand still (the forest and the undergrowth look after their own)
   for (const o of [ground, ...above.children.filter((c) => c !== forest.group && c !== undergrowth.group)]) {
     o.traverse((c) => { c.castShadow = false; c.receiveShadow = false; c.updateMatrix(); c.matrixAutoUpdate = false; });
   }
+  // with real sun shadows on land the ground takes them and casts its own (cliffs, ridges) while you are above water
+  const landShadows = TIER.landShadow > 0, landBox = LAND_SHADOW.box;
+  // the jetty and the villas shade the shallows under them (the sea floor takes the shadow, and you see it
+  // through the water); the cliffs' loose rock sets its own (cliffs.js)
+  if (landShadows) resort.group.traverse((c) => { if (c.isMesh) { c.castShadow = true; c.receiveShadow = true; } });
+  // the forest's own haze is daylight among the trees: at night it goes as dark as the rest
+  const forestHaze = jungleUniforms.hazeColor.value.clone();
   above.add(boat, birds.group);
 
   return {
@@ -597,6 +561,10 @@ export function createIsland() {
     boat,
     forest,
     undergrowth,
+    /** For tools: the loose rock of the high islands built so far (cliffs.js). */
+    rocks: rockSets,
+    /** For tools: the sea cliffs' faces of the high islands built so far (cliff-face.js). */
+    faces: faceSets,
     /** The jetty's centre line: x, z, x, z ... from the beach outward. */
     get jetty() { return decks.path; },
     /** Height of a deck you could be standing on here (the jetty, a villa's veranda), or -Infinity. */
@@ -604,13 +572,41 @@ export function createIsland() {
     /** Adds the huts on the jetty near a point to a list of things in your way. */
     wallsNear(x, z, radius, out) {
       for (const w of decks.walls) if (Math.hypot(w.x - x, w.z - z) < radius + w.r) out.push(w);
+      for (const set of rockSets) set.near(x, z, radius, out);
       return out;
     },
+    /** For tools (scripts/jungle.mjs): the real sun shadows on land, on or off. */
+    landShadow(on) { LAND_SHADOW.box = on ? landBox : 0; },
     update(dt, time, camera) {
       const t = time;
       // from under the surface nothing above it can be seen (the surface is opaque from below)
       above.visible = camera.position.y > -1.6;
+      // and from under it, an island's ground further off than the water lets you see is not drawn at all
+      // the islands still to be built: the nearest first, one a frame; any you are close to, now
+      if (pending.length) {
+        const far = (p) => Math.hypot(camera.position.x - p.isle.x, camera.position.z - p.isle.z) - p.isle.reach;
+        pending.sort((a, b) => far(b) - far(a));
+        do pending.pop().build(); while (pending.length && far(pending[pending.length - 1]) < 500);
+      }
+      for (const land of ground.children) {
+        const isle = land.userData.isle;
+        const away = Math.hypot(camera.position.x - isle.x, camera.position.z - isle.z) - isle.reach;
+        // far off, the one coarse mesh (never from under water: it leaves the sea bed out); near, the sectors
+        const far = above.visible && away > (isle.groundFar ? 300 : 340);
+        if (land.userData.far) isle.groundFar = far;
+        land.visible = land.userData.far ? far : !far && (above.visible || away < 140);
+      }
+      if (landShadows) {
+        for (const land of ground.children) land.castShadow = land.receiveShadow = LAND_SHADOW.on;
+        LAND_REAL.on.value = LAND_SHADOW.on ? 1 : 0;
+        LAND_REAL.centre.value.set(LAND_SHADOW.centre.x, LAND_SHADOW.centre.z);
+      }
+      for (const set of rockSets) set.update(camera);
       if (!above.visible) return;
+      for (const face of faceSets) face.update(camera);
+      jungleUniforms.hazeColor.value.copy(forestHaze).multiplyScalar(W.dome.value);
+      resort.update(camera);
+      boat.userData.lod(camera);
       forest.update(dt, time, camera);
       undergrowth.update(dt, time, camera);
       birds.update(t);

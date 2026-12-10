@@ -60,6 +60,9 @@ const LOOK = {
   powderblue: { scales: 70, iris: '#2a3038', relief: 0.3 },
   parrot: { scales: 20, iris: '#f0b040', relief: 1.3 },
   butterfly: { scales: 40, iris: '#2a2010', relief: 0.6 },
+  jack: { scales: 60, iris: '#e8e2b0', relief: 0.5 },
+  bait: { scales: 36, iris: '#e0e4e6', relief: 0.5 },
+  flyer: { scales: 44, iris: '#d8e0e4', relief: 0.5 },
 };
 
 export function fishMaterial(species, { roughness = 0.34 } = {}) {

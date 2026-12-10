@@ -24,7 +24,7 @@ const mix3 = (a, b, t) => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a
 
 /** Top view of the shell: u = tail..nose, v = left..right. Scutes with radiating amber streaks. */
 function carapacePainting() {
-  return canvasTexture(1024, 768, (g, w, h) => {
+  return canvasTexture(704, 528, (g, w, h) => {
     const r = rng(9);
     // scute centres in shell units: x -1 (tail) .. 1 (nose), z -1 .. 1
     const seeds = [];

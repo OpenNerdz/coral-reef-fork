@@ -10,7 +10,9 @@ import {
   Fn, attribute, texture, uv, vec3, vec4, float, mix, smoothstep, sin, fract, normalize, select, varying, fwidth,
   positionLocal, normalLocal, positionWorld, cameraPosition, cameraWorldMatrix, cameraViewMatrix, output,
 } from 'three/tsl';
-import { uniforms } from '../render/optics.js';
+import { uniforms, airHaze } from '../render/optics.js';
+import { W } from './weather-uniforms.js';
+import { windHere, pushOf } from './weather-wind.js';
 
 // The leaf atlas that used to live here is now the forest's (trees-atlas.js, painted in a worker). What is left
 // is the builder and material the island's own small props use (beach litter: driftwood and husks, all solid),
@@ -47,10 +49,16 @@ export function plantMaterial() {
   // The island group sits at the origin, so after instancing positionLocal is a world position.
   m.positionNode = Fn(() => {
     const p = positionLocal.add(right.mul(card.x)).add(up.mul(card.y)).toVar();
+    // the weather's wind (weather-wind.js): a lean that grows with its square, a rock about it, a flutter
+    const air = windHere(p.xz);
+    const speed = air.xy.length();
+    const push = pushOf(speed);
     const ph = p.x.mul(0.11).add(p.z.mul(0.08));
-    const gust = sin(t.mul(0.83).add(ph)).mul(0.62).add(sin(t.mul(1.91).add(ph.mul(2.3))).mul(0.38));
-    const flutter = sin(t.mul(5.3).add(p.x.mul(1.7)).add(p.y.mul(2.9)).add(p.z.mul(1.3)));
-    p.addAssign(vec3(gust.mul(0.2).add(0.06), flutter.mul(0.045), gust.mul(0.08)).mul(shade.x));
+    const swing = sin(t.mul(0.83).add(ph)).mul(0.62).add(sin(t.mul(1.91).add(ph.mul(2.3))).mul(0.38));
+    const along = push.mul(air.z.mul(0.25).add(0.15)).add(swing.mul(0.2).mul(push.pow(0.8)));
+    const flutter = sin(W.flutter.add(p.x.mul(1.7)).add(p.y.mul(2.9)).add(p.z.mul(1.3))).mul(push.mul(0.9).add(0.3));
+    const d = air.xy.div(speed.max(0.05));
+    p.addAssign(vec3(d.x.mul(along), flutter.mul(0.045), d.y.mul(along)).mul(shade.x));
     return p;
   })();
 
@@ -80,7 +88,7 @@ export function plantMaterial() {
   // (with its wave evaluation per pixel, paid again for every layer of leaves) reduces to the aerial haze.
   m.fog = false;
   const dist = positionWorld.sub(cameraPosition).length();
-  m.outputNode = vec4(mix(output.rgb, vec3(0.5, 0.68, 0.86), float(1).sub(dist.mul(-0.00055).exp())), output.a);
+  m.outputNode = vec4(airHaze(output.rgb, dist), output.a);
   material = m;
   return m;
 }

@@ -10,6 +10,7 @@
 // middle lists are rebuilt from a grid when you have moved a few metres; the far layer never changes, its
 // shader just steps aside for trees that are closer than that. On the island you are on, a map of the canopy
 // (built a slice per frame) lets the shader put the understorey in shade with flecks of sun.
+import { TIER } from '../core/config.js';
 import * as THREE from 'three/webgpu';
 import { FLAGS } from '../core/config.js';
 import { SPECIES, shapeList, makeShape } from './trees-species.js';
@@ -19,7 +20,7 @@ import { ATLAS_SIZE, BARK_SIZE } from './trees-atlas.js';
 import { treeMaterial, treeUniforms, setCanopyTexture } from './trees-material.js';
 
 /** Base distances (m) where near detail ends and middle detail ends, scaled per species by SPECIES[].lod. */
-const NEAR = 30, MID = 105;
+const NEAR = 30 * TIER.plantRange, MID = 105 * TIER.plantRange;
 /** Rebuild the near and middle lists after the eye has moved this far. */
 const STEP = 4;
 const PAD = STEP + 1;

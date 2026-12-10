@@ -234,12 +234,12 @@ function createTouchControls({ root, swimmer, boat, audio, chartBox, showChart }
   };
 }
 
-export function createHud({ swimmer, audio, boat }) {
+export function createHud({ swimmer, audio, boat, deep = null }) {
   const root = el('div', `hud${IS_TOUCH ? ' touch' : ''}`);
 
   const hint = el('div', 'hint', IS_TOUCH
     ? '<b>Tap to dive in</b><span>left thumb swims · right thumb looks</span>'
-    : '<b>Click to dive in</b><span>WASD swim · mouse look · Space up · C down · Shift faster · swim to any beach and walk ashore · N chart · B calls the boat</span>');
+    : '<b>Click to dive in</b><span>WASD swim · mouse look · Space up · C down · Shift faster · swim to any beach and walk ashore · N chart · B calls the boat · L torch</span>');
   root.append(hint);
 
   // a line that says what you can do right now: the boat, mostly
@@ -295,6 +295,33 @@ export function createHud({ swimmer, audio, boat }) {
   }
   addEventListener('keydown', (e) => { if (e.code === 'KeyM' && !e.repeat) { audio.toggle(); label(); } });
 
+  // the depth, once it starts to matter (fx/deep.js): a small figure top left, ink fading in below 20 m
+  const gauge = el('div', 'gauge');
+  gauge.setAttribute('aria-hidden', 'true');
+  Object.assign(gauge.style, {
+    position: 'absolute', left: 'calc(16px + env(safe-area-inset-left))', top: 'calc(16px + env(safe-area-inset-top))', padding: '4px 11px',
+    borderRadius: '12px', background: 'rgba(2, 14, 30, .42)', fontSize: '15px', fontVariantNumeric: 'tabular-nums', letterSpacing: '.03em',
+    opacity: '0', transition: 'opacity .8s', pointerEvents: 'none',
+  });
+  root.append(gauge);
+  let shown = -1, gaugeOn = false;
+  // what the deep has to say: how to work the torch (once), and where you woke up
+  let deepSay = '', deepUntil = 0, toldTorch = false;
+  deep?.on?.((type, data) => {
+    const now = performance.now();
+    if (type === 'torch' && data?.on && !data.manual && !toldTorch && !IS_TOUCH) { toldTorch = true; deepSay = 'your torch came on · L switches it'; deepUntil = now + 5000; }
+    if (type === 'wake') { deepSay = 'you came to at the surface'; deepUntil = now + 6000; }
+    refresh();
+  });
+  const depthTick = () => {
+    const d = deep?.state?.depth ?? 0;
+    const on = d > 20;
+    if (on !== gaugeOn) { gaugeOn = on; gauge.style.opacity = on ? '0.85' : '0'; }
+    const m = Math.round(d);
+    if (on && m !== shown) { shown = m; gauge.textContent = `${m} m`; }
+  };
+  if (deep) setInterval(depthTick, 250);
+
   let said = '';
   const say = (text) => { if (text === said) return; said = text; if (text) prompt.textContent = text; prompt.classList.toggle('on', !!text); };
   // how long the prompt about the boat stays up, in ms since the page opened
@@ -314,6 +341,7 @@ export function createHud({ swimmer, audio, boat }) {
     touch?.update(mode, near, chartOn);
     const now = performance.now();
     if (mode === 'start') return say('');
+    if (deepUntil > now) return say(deepSay);
     // for a few seconds after a call, and only while it really is still coming
     const coming = comingUntil > now && boat.coming;
     if (IS_TOUCH) {

@@ -183,8 +183,8 @@ await page.evaluate(async () => {
       n: buttons.length,
     };
   });
-  check('a touch screen gets the low quality level', r.coarse && r.quality === 'low', `quality ${r.quality}`);
-  check('pixel ratio sensible for a phone GPU', r.pr >= 1 && r.pr <= 2 && r.pixels <= 1280 * 720 * 1.01, `${r.pr.toFixed(2)}x of a 3x screen, ${(r.pixels / 1e6).toFixed(2)} megapixels drawn`);
+  check('a touch screen gets a phone quality level', r.coarse && (r.quality === 'low' || r.quality === 'mid'), `quality ${r.quality}`);
+  check('pixel ratio sensible for a phone GPU', r.pr >= 1 && r.pr <= 2 && r.pixels <= (r.quality === 'mid' ? 1600 * 900 : 1280 * 720) * 1.01, `${r.pr.toFixed(2)}x of a 3x screen, ${(r.pixels / 1e6).toFixed(2)} megapixels drawn`);
   check('the page refuses zoom, scroll, selection and pan', /user-scalable=no/.test(r.meta) && /touch-action:none/.test(r.page) && /overscroll-behavior-y:none/.test(r.page) && /user-select:none/.test(r.page) && r.canvas === 'none' && r.buttons === 0,
     `${r.page}; canvas ${r.canvas}; ${r.n - r.buttons} of ${r.n} buttons touch-action none`);
 }

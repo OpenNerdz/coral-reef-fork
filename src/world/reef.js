@@ -4,6 +4,7 @@ import * as THREE from 'three/webgpu';
 import { rng, clamp, smooth } from '../core/noise.js';
 import { BOMMIES, seabed, seabedNormal, reefness, pathDistance } from './layout.js';
 import * as kit from './corals.js';
+import { standBoost } from './stands.js';
 import { createCoralMaterials } from './coral-materials.js';
 import { SHADOW_LAYER } from '../core/config.js';
 
@@ -123,8 +124,9 @@ export function createReef({ lodNear = 11, lodMid = 26, density = 1 } = {}) {
     return item;
   }
 
-  const pick = (weights, filter) => {
-    const entries = Object.entries(weights).filter(([n]) => !filter || filter(n));
+  // a kind from the recipe, favouring whichever has a stand of its own at (x, z) (stands.js)
+  const pick = (weights, filter, x, z) => {
+    const entries = Object.entries(weights).filter(([n]) => !filter || filter(n)).map(([n, w]) => [n, w * standBoost(n, x, z, 11)]);
     let total = 0;
     for (const [, w] of entries) total += w;
     let at = r() * total;
@@ -138,7 +140,7 @@ export function createReef({ lodNear = 11, lodMid = 26, density = 1 } = {}) {
     let made = 0;
     for (let i = 0; i < attempts; i++) {
       const [x, z, centrality] = sampler();
-      const name = pick(recipe, filter);
+      const name = pick(recipe, filter, x, z);
       const s = species[name];
       const scale = lo + (hi - lo) * Math.pow(r(), 1.7) * (0.65 + 0.5 * centrality);
       const foot = s.foot * scale;

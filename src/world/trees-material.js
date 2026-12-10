@@ -11,9 +11,11 @@ import * as THREE from 'three/webgpu';
 import {
   Fn, attribute, uniform, texture, uv, vec2, vec3, vec4, float, mix, smoothstep, sin, cos, normalize, select,
   varyingProperty, fwidth, positionWorld, cameraPosition, cameraWorldMatrix, dot, max, clamp, fract, abs, cross,
-  exp, screenCoordinate, interleavedGradientNoise, pow, output,
+  screenCoordinate, interleavedGradientNoise, pow, output,
 } from 'three/tsl';
-import { uniforms } from '../render/optics.js';
+import { uniforms, airHaze } from '../render/optics.js';
+import { W } from './weather-uniforms.js';
+import { windHere, pushOf } from './weather-wind.js';
 import { detailTexture } from '../render/surface-detail.js';
 import { SUN_DIR } from '../core/config.js';
 
@@ -26,9 +28,7 @@ export const treeUniforms = {
 
 const SUN_RUN = new THREE.Vector2(SUN_DIR.x / SUN_DIR.y, SUN_DIR.z / SUN_DIR.y);
 const PI = Math.PI;
-// the open-air light the island's own lights settle to (render/lights.js), divided by pi as Lambert does
-const SKY = new THREE.Color('#b9d4f5').multiplyScalar(1.1 / PI);
-const GROUND = new THREE.Color('#b9ab87').multiplyScalar(1.1 / PI);
+// the open-air light from sky and ground is uniforms.airSkyFill / airGroundFill (optics.js; the weather dims it)
 
 let canopyNode = null;
 export function setCanopyTexture(tex) { if (canopyNode) canopyNode.value = tex; }
@@ -92,15 +92,24 @@ export function treeMaterial(level, { atlas, bark, placeholder }) {
     // a facing card's normal bends across it, so a clump shades round
     nW.assign(select(facing, normalize(nW.add(right.mul(card.x).add(up.mul(card.y)).mul(card.z).mul(iB.x))), nW));
 
-    // wind: the whole tree leans and sways from its foot, leaves and frond tips flutter on top of that
+    // Wind (the weather's, shared with the grass and the sea): the tree leans away from it from its foot and
+    // rocks about that lean at its own slow rate, harder as a gust comes through (the gust field moves, so a
+    // gust crosses a stand of trees one after another); leaves and frond tips flutter on top. Drag grows with
+    // the square of the wind, so a calm barely stirs them and a storm bends palms over and thrashes them.
+    const air = windHere(iA.xz);
+    const speed = air.xy.length();
+    const dirW = air.xy.div(speed.max(0.05));
+    const push = pushOf(speed).mul(treeUniforms.wind);
+    const g = air.z;
     const ph = iB.w.mul(6.283).add(iA.x.mul(0.031)).add(iA.z.mul(0.027));
-    const gust = sin(t.mul(0.61).add(ph)).mul(0.5).add(sin(t.mul(1.37).add(ph.mul(1.7))).mul(0.28))
-      .add(sin(t.mul(0.13).add(iA.x.mul(0.013))).mul(0.25)).add(0.35);
-    const sway = sh.x.mul(band.z).mul(gust).mul(treeUniforms.wind);
-    const flutter = sin(t.mul(7.3).add(dot(P0, vec3(3.1, 2.3, 2.7))).add(ph.mul(3.0))).mul(sh.y).mul(0.045).mul(gust.add(0.4));
-    wp.addAssign(vec3(0.83, 0, 0.55).mul(sway).add(nW.mul(level === 2 ? 0 : flutter)));
-    // twigs bob a little up and down with the gusts
-    wp.y.addAssign(sway.mul(-0.15));
+    const swing = sin(t.mul(0.61).add(ph)).mul(0.6).add(sin(t.mul(1.37).add(ph.mul(1.7))).mul(0.4));
+    const bend = push.mul(g.mul(0.35).add(0.4)).add(swing.mul(g.mul(0.45).add(0.25)).mul(push.pow(0.8)).mul(1.3));
+    const sway = sh.x.mul(band.z).mul(bend);
+    const flutter = sin(W.flutter.mul(1.4).add(dot(P0, vec3(3.1, 2.3, 2.7))).add(ph.mul(3.0))).mul(sh.y)
+      .mul(push.mul(0.9).add(0.3)).mul(g.mul(0.8).add(0.6)).mul(0.04);
+    wp.addAssign(vec3(dirW.x, 0, dirW.y).mul(sway).add(nW.mul(level === 2 ? 0 : flutter)));
+    // what bends over also comes down: a stem keeps its length, so its top drops as it leans
+    wp.y.subAssign(sway.mul(0.08).add(sway.mul(sway).div(P0.y.mul(iB.y).max(1.0).mul(2)).mul(0.7)));
 
     // gone altogether, or a vertex of another of the species' shapes (one geometry holds them all, aCard.w says
     // whose a vertex is, iB.w which the tree is): every corner to one point, so nothing is drawn
@@ -187,9 +196,9 @@ export function treeMaterial(level, { atlas, bark, placeholder }) {
     const V = normalize(cameraPosition.sub(positionWorld));
     const sunCol = uniforms.sunLight.mul(1 / PI);
     const sun = vLight.x, sky = vLight.y;
-    const hemi = mix(vec3(GROUND.r, GROUND.g, GROUND.b), vec3(SKY.r, SKY.g, SKY.b), N.y.mul(0.5).add(0.5));
+    const hemi = mix(uniforms.airGroundFill, uniforms.airSkyFill, N.y.mul(0.5).add(0.5));
     // under a closed canopy the light that is left is green, bounced between leaves
-    const fill = mix(vec3(0.085, 0.115, 0.06), hemi, sky).mul(sky.mul(0.6).add(0.4));
+    const fill = mix(vec3(0.085, 0.115, 0.06).mul(W.dome), hemi, sky).mul(sky.mul(0.6).add(0.4));
     const ndl = dot(N, L);
     const wood = woodCol.mul(sunCol.mul(max(ndl, 0)).mul(sun).add(fill));
     // leaves: wrapped diffuse on the side facing the light; seen from the other side, light through the leaf
@@ -198,9 +207,10 @@ export function treeMaterial(level, { atlas, bark, placeholder }) {
     const back = dot(N, V).negate();
     const behind = smoothstep(-0.1, 0.35, back);
     const through = clamp(dot(V, L).negate(), 0, 1);
-    const glow = leafCol.mul(vec3(1.25, 1.35, 0.55)).mul(sunCol.mul(sun).mul(pow(through, 3).mul(0.7).add(0.24)).add(vec3(SKY.r, SKY.g, SKY.b).mul(sky).mul(0.65)));
+    const glow = leafCol.mul(vec3(1.25, 1.35, 0.55)).mul(sunCol.mul(sun).mul(pow(through, 3).mul(0.7).add(0.24)).add(uniforms.airSkyFill.mul(sky).mul(0.65)));
     const leaves = mix(front, front.mul(0.3).add(glow), select(isCore, float(0), behind));
-    return select(leafy, leaves, wood);
+    // rain darkens bark a lot and leaves a little
+    return select(leafy, leaves.mul(float(1).sub(W.wet.mul(0.14))), wood.mul(float(1).sub(W.wet.mul(0.38))));
   })();
 
   m.opacityNode = Fn(() => {
@@ -220,7 +230,7 @@ export function treeMaterial(level, { atlas, bark, placeholder }) {
 
   // above the water only, so the water's fog reduces to the aerial haze
   const dist = positionWorld.sub(cameraPosition).length();
-  m.outputNode = vec4(mix(output.rgb, vec3(0.5, 0.68, 0.86), float(1).sub(exp(dist.mul(-0.00055)))), output.a);
+  m.outputNode = vec4(airHaze(output.rgb, dist), output.a);
   void abs;
   return m;
 }

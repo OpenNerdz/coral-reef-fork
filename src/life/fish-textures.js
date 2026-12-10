@@ -335,6 +335,30 @@ const PAINTERS = {
     stroke(g, [[-0.3, 0.1], [-0.33, 0.0, -0.3, -0.1]], '#e8a400', 0.014);
     eye(g);
   },
+  // the open water: silver below, blue above, nothing to hide among but each other
+  jack: (g, r) => {
+    shaded(g, [[0, '#3c6f8e'], [0.3, '#8fb6c6'], [0.55, '#d4e2e6'], [1, '#f2f6f4']], 0.16, -0.15);
+    scales(g, r, '#ffffff', 0.02, 0.3);
+    // the bright blue of a bluefin trevally's back and fins, freckled dark
+    soft(g, 6, () => poly(g, [[0.42, 0.05], [0.1, 0.14], [-0.3, 0.05], [-0.36, 0.02], [-0.1, 0.07], [0.3, 0.03]], 'rgba(40,130,220,0.45)'));
+    for (let i = 0; i < 40; i++) disc(g, r.range(-0.15, 0.32), r.range(-0.02, 0.1), 0.004, 'rgba(10,20,40,0.5)');
+    poly(g, [[-0.37, 0.02], [-0.6, 0.24], [-0.6, -0.24], [-0.37, -0.02]], 'rgba(60,150,230,0.55)');
+    // scutes along the tail stalk
+    stroke(g, [[-0.08, 0.0], [-0.36, 0.0]], 'rgba(220,230,210,0.6)', 0.012);
+    eye(g);
+  },
+  bait: (g, r) => {
+    shaded(g, [[0, '#1c3f5c'], [0.32, '#3f7896'], [0.45, '#c8dce2'], [1, '#f4f8f8']], 0.08, -0.08);
+    scales(g, r, '#ffffff', 0.016, 0.3);
+    stroke(g, [[0.36, 0.012], [0.0, 0.016, -0.34, 0.004]], 'rgba(120,200,230,0.7)', 0.008);
+    for (let i = 0; i < 6; i++) disc(g, 0.24 - i * 0.05, 0.03, 0.006, 'rgba(10,20,30,0.45)');
+    eye(g);
+  },
+  flyer: (g, r) => {
+    shaded(g, [[0, '#123a78'], [0.35, '#2a62a8'], [0.5, '#bcd2e4'], [1, '#f2f6f8']], 0.07, -0.07);
+    scales(g, r, '#ffffff', 0.018, 0.3);
+    eye(g);
+  },
 };
 
 const cache = new Map();

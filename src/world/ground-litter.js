@@ -10,15 +10,20 @@ const TAU = Math.PI * 2;
 export function litter(seed) {
   const r = rand(seed);
   const K = new Kit();
-  const browns = ['#4f3a26', '#6a4e32', '#82663f', '#3e2e20', '#8c7448', '#93864e', '#33281c', '#6c5a40', '#5e5a3a', '#77705e', '#5a4a3a'].map(lin);
-  const n = 40;
+  // old leaves gone brown, tan and grey as they rot, and a good share lately fallen, still yellow, ochre and
+  // rust: lighter than the dark humus they lie on (island.js), so the floor reads as covered
+  const old = ['#6b5236', '#7d6040', '#8c6d45', '#5e4630', '#9a7a50', '#74603f', '#866f57', '#5a4a36'].map(lin);
+  const fresh = ['#a0804a', '#b0904e', '#9a6c3e', '#a89656', '#8c5836', '#9c7a42', '#ae9a6a'].map(lin);
+  const n = 64;
   for (let i = 0; i < n; i++) {
-    const a = r() * TAU, d = Math.sqrt(r()) * 0.55;
-    const P = v3(Math.cos(a) * d, 0.006 + i * 0.0004, Math.sin(a) * d);
-    const dir = dirOf(r() * TAU, r.range(-0.08, 0.1));
-    const nrm = norm(v3(r.range(-0.25, 0.25), 1, r.range(-0.25, 0.25)));
-    const L = r.range(0.05, 0.13);
-    K.smallLeaf(P, dir, nrm, L, L * r.range(0.28, 0.45), mulc(r.pick(browns), r.range(0.8, 1.05)), { sway: 0, ao: r.range(0.75, 1), fold: r.range(0, 0.35), curl: r.range(0, 0.4) });
+    // denser toward the middle, the odd leaf strayed further
+    const a = r() * TAU, d = Math.pow(r(), 0.7) * 0.62;
+    const P = v3(Math.cos(a) * d, 0.004 + i * 0.0003, Math.sin(a) * d);
+    const dir = dirOf(r() * TAU, r.range(-0.06, 0.08));
+    const nrm = norm(v3(r.range(-0.2, 0.2), 1, r.range(-0.2, 0.2)));
+    const L = r.range(0.06, 0.13) * (r() < 0.15 ? 1.6 : 1);
+    const col = r() < 0.3 ? r.pick(fresh) : r.pick(old);
+    K.smallLeaf(P, dir, nrm, L, L * r.range(0.28, 0.5), mulc(col, r.range(0.8, 1.05)), { sway: 0, ao: r.range(0.7, 1), fold: r.range(0, 0.3), curl: r.range(0, 0.45) });
   }
   for (let i = 0; i < 3; i++) {
     const a = r() * TAU, d = Math.sqrt(r()) * 0.4;
@@ -122,6 +127,20 @@ export function log(seed, lod) {
       const end = addS(at, dir, r.range(0.08, 0.16));
       K.tube([at, end], (u) => R * 0.35 * (1 - u * 0.5), 4, bark, { tag: 3, ao: () => 0.85 });
     }
+    // bracket fungi in a run along the shaded flank, cream to ochre (the log is stretched by its length along x,
+    // so they are made short in x)
+    const side = r.sign();
+    const fungus = r.pick([lin('#d9cdb0'), lin('#c79a58'), lin('#e4dccb'), lin('#a8743c')]);
+    const t0 = r.range(0.2, 0.6);
+    for (let k = Math.floor(r.range(2, 7)); k > 0; k--) {
+      const t = t0 + r.range(0, 0.3);
+      const at = pts[Math.min(segs, Math.round(t * segs))];
+      const up = r.range(-0.2, 0.5);
+      const rr = radius(t) * 1.02;
+      const c = add(at, v3(0, Math.sin(up) * rr, side * Math.cos(up) * rr));
+      const s = r.range(0.6, 1.2);
+      K.lump(c, v3(0.008 * s, 0.003 * s, 0.012 * s), (u, h) => mixc(mulc(fungus, 0.7), fungus, h), { detail: 1, ao: 0.9, aoBottom: 0.6, tag: 0 });
+    }
   }
   return K;
 }
@@ -141,6 +160,30 @@ export function branch(seed) {
     const L = r.range(0.15, 0.35);
     const end = add(at, v3(Math.cos(head) * L, r.range(0, 0.03), Math.sin(head) * L));
     K.tube([at, add(scl(at, 0.5), scl(end, 0.5)), end], (t) => 0.009 * (1 - 0.6 * t), 3, col, { ao: () => 0.85 });
+  }
+  return K;
+}
+
+/**
+ * A surface root: out from the foot of a trunk along +x (0 at the bark, 1 at its end), thick and humped where
+ * it leaves the trunk, thinning as it snakes away and sinks back into the ground, a rootlet or two off it.
+ * Its thickness is set by yScale (0.08 m at the trunk at yScale 1), its length by scale.
+ */
+export function root(seed) {
+  const r = rand(seed);
+  const K = new Kit();
+  const bark = mixc(lin('#4a3c30'), lin('#6a5a48'), r());
+  const pts = [];
+  for (let i = 0; i <= 8; i++) {
+    const t = i / 8;
+    pts.push(v3(t, 0.05 * (1 - t) * (1 - t) + 0.03 * Math.sin(Math.PI * t) - 0.02 * t, Math.sin(t * 4.2 + seed) * 0.05 * t));
+  }
+  K.tube(pts, (t) => 0.08 * (1 - 0.8 * t) * (1 + 0.06 * Math.sin(t * 19)), 6, bark, { colAt: (t) => mulc(bark, 0.85 + 0.25 * t), ao: (t) => 0.7 + 0.3 * t, tag: 3 });
+  for (let k = 0; k < 2; k++) {
+    const i = 2 + Math.floor(r() * 4), at = pts[i];
+    const head = r.sign() * r.range(0.5, 1.1), L = r.range(0.15, 0.3);
+    const end = add(at, v3(Math.cos(head) * L, -0.02, Math.sin(head) * L));
+    K.tube([at, add(scl(at, 0.5), scl(end, 0.5)), end], (t) => 0.03 * (1 - i / 10) * (1 - 0.7 * t), 4, bark, { ao: () => 0.85 });
   }
   return K;
 }
@@ -258,10 +301,29 @@ export function wrack(seed) {
     const s = r.range(0.02, 0.05);
     K.lump(add(P, v3(0, s * 0.4, 0)), v3(s, s * 0.7, s * 0.9), () => lin('#8f8c84'), { detail: 0, ao: 0.85 });
   }
-  const weed = [lin('#3a3020'), lin('#4a3c26'), lin('#2c2a1c')];
-  for (let i = 0; i < 40; i++) {
-    const P = v3(r.range(-0.85, 0.85), 0.003 + i * 0.0002, r.range(-0.16, 0.16));
-    K.blade(P, { head: r.range(-0.6, 0.6) + (r() < 0.5 ? 0 : Math.PI), elev: 0, length: r.range(0.1, 0.32), width: 0.009, curl: r.range(-0.1, 0.1), segs: 1, colBase: r.pick(weed), colTip: r.pick(weed), sway: 0, up: 1, aoBase: 0.9 });
+  // the weed itself: low tangled mats of it, dark where it is still wet and gone gold-brown where it has dried,
+  // each a cluster of small clumps with strands lying over and around it, and loose strands between
+  const weed = [lin('#3a3020'), lin('#4a3c26'), lin('#2c2a1c'), lin('#6a5530'), lin('#7a6234'), lin('#3e3a22')];
+  const mats = [];
+  for (let i = 0; i < 4; i++) {
+    const M = v3(r.range(-0.7, 0.7), 0, r.range(-0.12, 0.12)), len = r.range(0.12, 0.3), dry = r();
+    mats.push(M);
+    for (let k = 0; k < 4; k++) {
+      const P = add(M, v3(r.range(-len, len), 0, r.range(-0.06, 0.06)));
+      const s = r.range(0.022, 0.05);
+      const col = mixc(r.pick(weed.slice(0, 3)), r.pick(weed.slice(3)), Math.min(1, dry + r.range(-0.3, 0.3)));
+      K.lump(add(P, v3(0, s * 0.12, 0)), v3(s * r.range(1.1, 1.8), s * 0.4, s), (u, h) => mulc(col, 0.7 + 0.45 * h), { detail: 0, ao: 0.8, flatBottom: -0.3 });
+    }
+  }
+  for (let i = 0; i < 70; i++) {
+    const onMat = i < 42;
+    const P = onMat ? add(r.pick(mats), v3(r.range(-0.3, 0.3), 0.01 + i * 0.0002, r.range(-0.07, 0.07))) : v3(r.range(-0.9, 0.9), 0.004 + i * 0.0002, r.range(-0.2, 0.2) * (1 - 0.5 * r()));
+    K.blade(P, { head: r.range(-0.7, 0.7) + (r() < 0.5 ? 0 : Math.PI), elev: r.range(0, 0.03), length: r.range(0.08, 0.28), width: r.range(0.01, 0.022), curl: r.range(-0.2, 0.2), segs: 2, colBase: r.pick(weed), colTip: r.pick(weed), sway: 0, up: 1, aoBase: 0.9 });
+  }
+  // a stick or two the tide brought in
+  for (let i = 0; i < 2; i++) {
+    const P = v3(r.range(-0.6, 0.6), 0.012, r.range(-0.15, 0.15)), h = r() * TAU, L = r.range(0.2, 0.5);
+    K.tube([P, add(P, v3(Math.cos(h) * L, 0.004, Math.sin(h) * L))], (t) => 0.012 * (1 - 0.4 * t), 4, mixc(lin('#8a8070'), lin('#b5ab98'), r()), { ao: () => 0.9 });
   }
   return K;
 }

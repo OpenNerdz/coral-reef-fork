@@ -467,6 +467,46 @@ export function sapling(seed, lod) {
   return K;
 }
 
+/**
+ * Creeper hanging over the brink of a sea cliff: strands down the face (local -y), leaning out along +x by 0.28
+ * of the way down (cliff-face.js only hangs it where the face below falls away at least that fast), with heart
+ * leaves along them turned out to the light. 3 m long at yScale 1.
+ */
+export function hangingVine(seed, lod) {
+  const r = rand(seed);
+  const K = new Kit();
+  const strands = [16, 10, 6][lod], step = [0.1, 0.17, 0.3][lod], grow = [1, 1.4, 2][lod];
+  const stem = lin('#4b4528'), leafA = lin('#2a561c'), leafB = lin('#4b7a29'), old = lin('#7a6f34');
+  const heart = (P, face, size, col) => {
+    const down0 = [0, -1, 0];
+    const side = norm(cross(face, down0)), down = cross(side, face);
+    const at = (u, w) => addS(addS(P, down, u * size), side, w * size * 0.6);
+    const c = K.vert(at(0.45, 0), face, mulc(col, 1.05), 0.02, 1, 0.5, 0);
+    const ring = [[-0.05, 0], [0.1, -0.75], [0.45, -1], [0.85, -0.55], [1.15, 0], [0.85, 0.55], [0.45, 1], [0.1, 0.75]]
+      .map(([u, w]) => K.vert(at(u, w), face, col, 0.03, 1, u, Math.max(-1, Math.min(1, w))));
+    for (let k = 0; k < ring.length; k++) K.tri(c, ring[k], ring[(k + 1) % ring.length]);
+  };
+  for (let i = 0; i < strands; i++) {
+    const z0 = r.range(-0.8, 0.8), L = r.range(1.4, 3) * (r() < 0.3 ? 1.25 : 1);
+    const wob = r() * 6;
+    const pt = (t) => v3(0.05 + 0.28 * t + 0.05 * Math.sin(t * 1.7 + wob), -t, z0 + 0.1 * Math.sin(t * 0.8 + wob));
+    if (lod < 2) {
+      for (let t = 0; t < L; t += step) {
+        const a = pt(t), b = pt(Math.min(L, t + step)), w = 0.005 * grow;
+        K.quad(K.vert(addS(a, [0, 0, 1], -w), [1, 0, 0], stem, 0.01, 0.8, 0, 2), K.vert(addS(a, [0, 0, 1], w), [1, 0, 0], stem, 0.01, 0.8, 0, 2),
+          K.vert(addS(b, [0, 0, 1], w), [1, 0, 0], stem, 0.01, 0.8, 0, 2), K.vert(addS(b, [0, 0, 1], -w), [1, 0, 0], stem, 0.01, 0.8, 0, 2));
+      }
+    }
+    for (let t = r() * step; t < L; t += step * r.range(0.7, 1.2)) {
+      const size = r.range(0.09, 0.15) * (1 - 0.3 * (t / L)) * grow;
+      const face = norm(v3(1, r.range(0, 0.6), r.range(-0.7, 0.7)));
+      const col = r() < 0.12 ? old : mixc(leafA, leafB, r());
+      heart(add(pt(t), v3(0.02, 0, r.range(-0.06, 0.06))), face, size, col);
+    }
+  }
+  return K;
+}
+
 /** A scatter of seedlings: a few leaves on a tiny stem each. Light gaps on the forest floor. */
 export function seedlings(seed, lod) {
   const r = rand(seed);
@@ -480,7 +520,7 @@ export function seedlings(seed, lod) {
     const top = tip.at(1);
     const nl = 2 + Math.floor(r() * 4);
     const turn = r() * TAU;
-    const col = mixc(lin('#3d7024'), lin('#7aa83e'), r());
+    const col = mixc(lin('#2f5a1e'), lin('#5a8434'), r());
     for (let k = 0; k < nl; k++) {
       const dir = dirOf(turn + (k / nl) * TAU, r.range(0.1, 0.5));
       const L = r.range(0.035, 0.08) * (lod ? 1.4 : 1);

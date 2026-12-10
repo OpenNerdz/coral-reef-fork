@@ -9,7 +9,7 @@
 //   sandbank  a few palms, or nothing
 //   home      a Maldivian island: palms, the hedge, a low wood with palms standing through it
 import { rng, fbm2, smooth } from '../core/noise.js';
-import { coastline, beachWidth, placeAt, biomeAt, groundAt } from './isle-shape.js';
+import { coastline, beachWidth, placeAt, biomeAt, groundAt, heightAt } from './isle-shape.js';
 
 const TAU = Math.PI * 2;
 const SUN = { x: 0.44, y: 0.87, z: 0.2 }; // must agree with core/config.js SUN_DIR (normalised below)
@@ -88,6 +88,14 @@ export function plantIsland(isle, shapes, index) {
     const trunk = Math.min(1.5, (meta.trunks[0]?.[2] ?? 0.3) * scale);
     if (!spacing.ok(x, z, reach, layer, trunk)) return false;
     const gy = y ?? groundAt(x, z, isle).y;
+    if (isle.high) {
+      // a mountain: nothing roots on a rock face, and the forest thins and shrinks toward the tops
+      const gx = heightAt(x + 1.6, z, isle) - gy, gz = heightAt(x, z + 1.6, isle) - gy;
+      if (gx * gx + gz * gz > 1.35) return false;
+      const up = gy / hill;
+      if (up > 0.45 && r() < (up - 0.45) * 1.5) return false;
+      scale *= 1 - 0.4 * Math.min(1, Math.max(0, up));
+    }
     spacing.add(x, z, reach, layer, trunk);
     items.push({ si, x, y: gy - sink * scale, z, yaw, sx: scale, sy: scale * sy, exposure, seed: r(), species });
     return true;

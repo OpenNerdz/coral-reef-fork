@@ -5,13 +5,17 @@ import {
   Fn, If, float, vec2, vec3, color, texture, attribute, positionWorld, normalWorldGeometry, mix, smoothstep, cos, normalize,
   dFdx, dFdy, abs, pow, dot,
 } from 'three/tsl';
-import { seabed, reefness } from './layout.js';
+import { seabed, reefness, offshore } from './layout.js';
+import { ISLANDS } from './archipelago.js';
 import { smooth, fbm2 } from '../core/noise.js';
 import { detailTexture, detailSlopeTexture, toViewNormal } from '../render/surface-detail.js';
+import { rockinessAt, deepFloorColor, deepFloorNormal } from './seafloor-material.js';
 
 const CENTER = { x: -6, z: -14 };
 // wide enough to carry the whole home island and the slope down into the channels around it
 const HALF = 310;
+/** The square this mesh covers: the open floor's own mesh (seafloor.js) leaves it alone. */
+export const HOME_FLOOR = { x: CENTER.x, z: CENTER.z, half: HALF };
 
 /** Non-uniform spacing: about 16 cm in the middle of the reef, about 2 m at the far edge. */
 function warp(u) {
@@ -32,7 +36,10 @@ export function createTerrain({ segments = 440 } = {}) {
   for (let j = 0; j < n; j++) {
     for (let i = 0; i < n; i++) {
       const k = j * n + i;
-      const y = seabed(xs[i], zs[j]);
+      // Close in to the home island its own ground mesh is what you see (island.js): there the sea floor is
+      // drawn a little lower so the two never share a depth, and it comes up to its true height just where
+      // the island's mesh fades out.
+      const y = seabed(xs[i], zs[j]) - 0.4 * (1 - smooth(14, 22, offshore(xs[i], zs[j])));
       heights[k] = y;
       position.set([xs[i], y, zs[j]], k * 3);
     }
@@ -54,12 +61,23 @@ export function createTerrain({ segments = 440 } = {}) {
     }
   }
 
+  // Another island's slopes reaching into this square are that island's ground and the open floor's
+  // (island.js, seafloor.js), which know its shape: those quads are left empty here (collapsed to a point,
+  // so the tiles below can still be cut from the list).
+  const others = ISLANDS.filter((isle) => isle.kind !== 'home');
+  const theirs = new Uint8Array(n * n);
+  for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) {
+    const x = xs[i], z = zs[j];
+    if (Math.hypot(x - CENTER.x, z - CENTER.z) < 140) continue;
+    theirs[j * n + i] = others.some((isle) => (x - isle.x) ** 2 + (z - isle.z) ** 2 < isle.reach * isle.reach) ? 1 : 0;
+  }
   const index = new Uint32Array(segments * segments * 6);
   let t = 0;
   for (let j = 0; j < segments; j++) {
     for (let i = 0; i < segments; i++) {
       const a = j * n + i, b = a + 1, c = a + n, d = c + 1;
-      index.set([a, c, b, b, c, d], t);
+      if (theirs[a] && theirs[b] && theirs[c] && theirs[d]) index.fill(a, t, t + 6);
+      else index.set([a, c, b, b, c, d], t);
       t += 6;
     }
   }
@@ -177,7 +195,12 @@ export function createTerrain({ segments = 440 } = {}) {
     If(rock.greaterThan(0.001), () => { stone.assign(rockColor()); });
     const c = mix(sand, stone.mul(0.84), rock);
     // hollows hold shadow; on rock more than on open sand
-    return c.mul(mix(ground.y, ground.y.mul(ground.y), rock).mul(0.88).add(0.12));
+    const shallow = c.mul(mix(ground.y, ground.y.mul(ground.y), rock).mul(0.88).add(0.12)).toVar();
+    // out where the floor goes down past the reef it is the open sea floor's (seafloor-material.js)
+    If(wp.y.lessThan(-25), () => {
+      shallow.assign(mix(shallow, deepFloorColor(wp, normalWorldGeometry, ground.y, rockinessAt(wp, normalWorldGeometry, detail)), smoothstep(-25, -33, wp.y)));
+    });
+    return shallow;
   })();
 
   material.normalNode = Fn(() => {
@@ -200,13 +223,41 @@ export function createTerrain({ segments = 440 } = {}) {
       const hummocks = tilted(rippled, 0.8, 0.2, 0);
       sandNormal.assign(tilted(hummocks, 5.7, 0.14, 0.1));
     });
-    return toViewNormal(normalize(mix(sandNormal, rockNormal, rock)));
+    const n = normalize(mix(sandNormal, rockNormal, rock)).toVar();
+    If(wp.y.lessThan(-25), () => {
+      n.assign(normalize(mix(n, deepFloorNormal(wp, n0, rockinessAt(wp, n0, detail)), smoothstep(-25, -33, wp.y))));
+    });
+    return toViewNormal(n);
   })();
 
-  const mesh = new THREE.Mesh(geometry, material);
-  mesh.name = 'seabed';
-  mesh.receiveShadow = true;
-  mesh.castShadow = true;
   material.shadowSide = THREE.FrontSide;
-  return mesh;
+  // In tiles, each its own mesh over the same vertices, so the renderer leaves out the sea bed behind you and
+  // off to the sides: as one mesh, all of it was drawn whenever any of it was in view.
+  const group = new THREE.Group();
+  group.name = 'seabed';
+  const TILES = 5, per = Math.ceil(segments / TILES);
+  const v = new THREE.Vector3();
+  for (let tj = 0; tj < TILES; tj++) for (let ti = 0; ti < TILES; ti++) {
+    const i0 = ti * per, i1 = Math.min(segments, i0 + per), j0 = tj * per, j1 = Math.min(segments, j0 + per);
+    if (i1 <= i0 || j1 <= j0) continue;
+    const ix = new Uint32Array((i1 - i0) * (j1 - j0) * 6);
+    let q = 0;
+    for (let j = j0; j < j1; j++) { ix.set(index.subarray((j * segments + i0) * 6, (j * segments + i1) * 6), q); q += (i1 - i0) * 6; }
+    const g = new THREE.BufferGeometry();
+    for (const name of ['position', 'normal', 'aGround']) g.setAttribute(name, geometry.getAttribute(name));
+    g.setIndex(new THREE.BufferAttribute(ix, 1));
+    const box = new THREE.Box3();
+    for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) { const o = (j * n + i) * 3; box.expandByPoint(v.set(position[o], position[o + 1], position[o + 2])); }
+    g.boundingSphere = box.getBoundingSphere(new THREE.Sphere());
+    const mesh = new THREE.Mesh(g, material);
+    mesh.name = 'seabed';
+    mesh.matrixAutoUpdate = false;
+    mesh.receiveShadow = true;
+    mesh.castShadow = true;
+    group.add(mesh);
+  }
+  /** How far the sea bed reaches from its middle, for hiding it when you are far off and out of the water. */
+  group.userData.centre = new THREE.Vector2(CENTER.x, CENTER.z);
+  group.userData.reach = Math.hypot(xs[n - 1] - CENTER.x, zs[n - 1] - CENTER.z);
+  return group;
 }

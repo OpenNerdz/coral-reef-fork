@@ -5,6 +5,7 @@ import * as THREE from 'three/webgpu';
 import { waveHeight } from '../world/waves.js';
 import { floorAt } from '../world/archipelago.js';
 import { clamp } from '../core/noise.js';
+import { windAt } from '../world/weather-wind.js';
 
 const damp = (a, b, rate, dt) => a + (b - a) * (1 - Math.exp(-rate * dt));
 /** Least water the hull needs under it. */
@@ -15,6 +16,9 @@ export function createBoat({ mesh, swimmer, particles = null }) {
   const position = new THREE.Vector3(19, 0, -25);
   const bow = new THREE.Vector3(), side = new THREE.Vector3(), at = new THREE.Vector3();
   let heading = 2.4, speed = 0, lean = 0, called = false, sinceSpray = 0, drift = Math.random() * 6;
+  // the weather's hand on the boat: heel away from the wind, a little leeway, and at anchor it lies to the wind
+  const wind = { x: 0, z: 0, speed: 0, gust: 0 }, anchor = new THREE.Vector3(), rode = new THREE.Vector2();
+  let heel = 0, anchored = false;
   const listeners = [];
   const emit = (type, data) => { for (const l of listeners) l(type, data); };
 
@@ -30,11 +34,12 @@ export function createBoat({ mesh, swimmer, particles = null }) {
     speed: 0,
     /** Called by the swimmer every frame while aboard: moves the boat, puts your eyes in it. */
     drive(input, dt, time, eye) {
+      anchored = false;
       axes();
-      const push = input.forward * (input.forward < 0 ? 3 : input.boost ? 7.4 : 5);
+      const push = input.forward * (input.forward < 0 ? 3 : input.boost ? 12 : 5.5);
       speed += push * dt;
       speed -= speed * (Math.abs(input.forward) > 0.05 ? 0.36 : 0.75) * dt;
-      speed = clamp(speed, -3.5, 26);
+      speed = clamp(speed, -3.5, 34);
       // the tiller bites harder the faster the water runs past it
       const turned = -input.strafe * 0.85 * clamp(Math.abs(speed) / 5, 0.2, 1) * Math.sign(speed + 0.3) * dt;
       heading += turned;
@@ -57,11 +62,19 @@ export function createBoat({ mesh, swimmer, particles = null }) {
       if (!afloat(Math.sign(ahead) * 2.4)) speed = 0;
     }
     position.addScaledVector(bow, speed * dt);
+    windAt(position.x, position.z, wind);
+    // leeway: the part of the wind across the hull sets it sideways, more the slower it goes
+    const across = wind.x * side.x + wind.z * side.z;
+    const slow = 1 - clamp(Math.abs(speed) / 12) * 0.7;
+    position.x += side.x * across * 0.006 * slow * dt;
+    position.z += side.z * across * 0.006 * slow * dt;
+    // heel: pressure on the canopy and topsides goes as the square of the wind, and a gust leans it further
+    heel = damp(heel, clamp(-across * Math.abs(across) * 0.00028, -0.12, 0.12), 1.6, dt);
     const h = waveHeight(position.x, position.z, time);
     const fast = clamp(Math.abs(speed) / 16);
     mesh.position.set(position.x, h + 0.02 + fast * 0.1, position.z);
     mesh.rotation.set(
-      (waveHeight(position.x + side.x, position.z + side.z, time) - waveHeight(position.x - side.x, position.z - side.z, time)) * 0.4 * (1 - fast * 0.6) + lean,
+      (waveHeight(position.x + side.x, position.z + side.z, time) - waveHeight(position.x - side.x, position.z - side.z, time)) * 0.4 * (1 - fast * 0.6) + lean + heel,
       heading,
       (waveHeight(position.x + bow.x * 2, position.z + bow.z * 2, time) - waveHeight(position.x - bow.x * 2, position.z - bow.z * 2, time)) * 0.2 + fast * 0.07,
     );
@@ -119,11 +132,12 @@ export function createBoat({ mesh, swimmer, particles = null }) {
     /** Send for the boat: it motors over to wherever you are. */
     call() { if (!swimmer.mount && !swimmer.held) { called = true; emit('called', {}); } },
     /** Put the boat somewhere (tests). */
-    place(x, z, h = heading) { position.set(x, 0, z); heading = h; speed = 0; called = false; },
+    place(x, z, h = heading) { position.set(x, 0, z); heading = h; speed = 0; called = false; anchored = false; },
     update(dt, time) {
       if (swimmer.mount === vehicle || dt <= 0) return;
       if (called) {
         // it comes to you under its own power and stops a few strokes off
+        anchored = false;
         const dx = swimmer.position.x - position.x, dz = swimmer.position.z - position.z;
         const d = Math.hypot(dx, dz);
         if (d < 6.5) { called = false; }
@@ -140,9 +154,26 @@ export function createBoat({ mesh, swimmer, particles = null }) {
       }
       if (!called) {
         speed = damp(speed, 0, 1.2, dt);
-        // at rest it swings on its anchor
+        // at rest it swings on its anchor, bow to the wind once there is any, lying back on the rode
         drift += dt;
-        heading += Math.sin(drift * 0.07) * 0.004 * dt * 60 * (Math.abs(speed) < 0.3 ? 1 : 0);
+        const resting = Math.abs(speed) < 0.3;
+        if (resting && !anchored) { anchored = true; anchor.copy(position); rode.set(0, 0); }
+        if (!resting) anchored = false;
+        if (anchored) {
+          heading += Math.sin(drift * 0.07) * 0.004 * dt * 60;
+          windAt(anchor.x, anchor.z, wind);
+          if (wind.speed > 1.5) {
+            let turn = Math.atan2(wind.z, -wind.x) - heading; // bow (cos h, -sin h) into the wind
+            turn = Math.atan2(Math.sin(turn), Math.cos(turn));
+            heading += clamp(turn, -1, 1) * Math.min(1, wind.speed / 12) * 0.25 * dt;
+          }
+          // a metre or two downwind of where it stopped, never more
+          const k = 1 - Math.exp(-dt / 6);
+          rode.x += (clamp(wind.x * 0.1, -1.8, 1.8) - rode.x) * k;
+          rode.y += (clamp(wind.z * 0.1, -1.8, 1.8) - rode.y) * k;
+          position.x = anchor.x + rode.x;
+          position.z = anchor.z + rode.y;
+        }
       }
       advance(dt, time);
     },
