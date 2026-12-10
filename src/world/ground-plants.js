@@ -280,7 +280,7 @@ export function taro(seed, lod) {
 export function heliconia(seed, lod) {
   const r = rand(seed);
   const K = new Kit();
-  const n = [6, 5, 4][lod], segs = [8, 4, 3][lod];
+  const n = [6, 5, 4][lod], segs = [12, 4, 3][lod];
   for (let i = 0; i < n; i++) {
     const head = (i / n) * TAU + r.range(-0.4, 0.4);
     const elev = r.range(1.3, 1.5);
@@ -290,10 +290,14 @@ export function heliconia(seed, lod) {
     if (lod < 2) K.tube([base, add(base, scl(dirOf(head, elev), stalk * 0.5)), top], (t) => 0.022 - 0.01 * t, lod ? 3 : 4, lin('#55743a'), { sway: (t) => t * 0.06, ao: (t) => 0.55 + 0.4 * t });
     const ldir = dirOf(head + r.range(-0.2, 0.2), r.range(0.75, 1.15));
     const side = norm(cross(ldir, UP));
+    // the older leaves are torn along their veins by the wind, and some yellow from the tip
+    const old = r(), cuts = (k) => (lod ? [] : Array.from({ length: Math.floor(old * k) }, () => 2 + Math.floor(r() * (segs - 3))));
+    const yellow = old > 0.8 ? (old - 0.8) * 4 : 0;
     K.leaf(top, ldir, norm(cross(side, ldir)), {
       length: r.range(0.85, 1.35), width: r.range(0.15, 0.21), segs, fold: 0.18, droop: r.range(0.6, 1.3),
       profile: (t) => Math.pow(Math.min(1, t * 6), 0.5) * Math.pow(Math.max(0, 1 - Math.pow(t, 4)), 0.55),
-      col: mulc(lin('#2f5c1e'), r.range(0.92, 1.08)), colTip: mulc(lin('#4c8530'), r.range(0.92, 1.08)), sway: 0.14, aoBase: 0.7, nUp: 0.2,
+      col: mulc(lin('#2f5c1e'), r.range(0.92, 1.08)), colTip: mixc(mulc(lin('#4c8530'), r.range(0.92, 1.08)), lin('#9a8a2e'), yellow), sway: 0.14, aoBase: 0.7, nUp: 0.2,
+      wave: lod ? 0 : 0.06, waves: 5, tears: [cuts(4), cuts(4)], sag: 0.35, seed: r(), edge: 1 - yellow * 0.15,
     });
   }
   // the inflorescences

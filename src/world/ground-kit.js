@@ -4,7 +4,8 @@
 //
 // Per vertex:  position, normal (local, before the instance's yaw)
 //              aCol = linear albedo rgb + tag (0 plain, 1 accent: flower parts that take the instance's
-//                     flower colour and vanish on plants that are not flowering, 2 moss-able wood/stone)
+//                     flower colour and vanish on plants that are not flowering, 2 moss-able wood/stone,
+//                     5 a broad leaf, veined: ground-material.js)
 //              aExt = sway (metres of give at a full gust, before the instance's scale), occlusion,
 //                     leaf u (0 at the stalk .. 1 at the tip), leaf v (-1..1 across, 0 on the midrib; > 1.5
 //                     for anything that is not a leaf)
@@ -115,9 +116,11 @@ export class Kit {
   /**
    * A leaf blade along a drooping midrib: `dir` is the stalk-end direction, `normal` roughly the leaf's
    * upper face. profile(t) gives the half width (0..1) along the leaf. `fold` lifts the margins into a V,
-   * `droop` bends the midrib down toward the tip (radians over the length).
+   * `droop` bends the midrib down toward the tip (radians over the length). `wave` ripples the margin (share
+   * of the half width, `waves` along the leaf); `tears` = [left rows, right rows] splits the blade along its
+   * veins there, and each strip between the splits hangs by up to `sag` x the half width (heliconia, banana).
    */
-  leaf(base, dir, normal, { length, width, profile, segs = 5, fold = 0.25, droop = 0.4, col, colTip = null, sway = 0.05, ao = 1, aoBase = null, nUp = 0.25, tag = 0, edge = 1 }) {
+  leaf(base, dir, normal, { length, width, profile, segs = 5, fold = 0.25, droop = 0.4, col, colTip = null, sway = 0.05, ao = 1, aoBase = null, nUp = 0.25, tag = 5, edge = 1, wave = 0, waves = 5, tears = null, sag = 0.3, seed = 0 }) {
     let d = norm(dir);
     let side = norm(cross(d, normal));
     let p = base.slice();
@@ -133,28 +136,47 @@ export class Kit {
       d = norm(addS(scl(d, c), n, -s));
       p = addS(p, rows[i].d, step);
     }
-    const ids = [];
+    const mids = [], ws = [];
     for (let i = 0; i <= segs; i++) {
       const { p: c, n, t } = rows[i];
-      const w = width * profile(t);
       const cl = colTip ? mixc(col, colTip, t) : col;
       const a = (aoBase ?? ao) + (ao - (aoBase ?? ao)) * t;
-      const sw = sway * (0.3 + 0.7 * t);
-      const nn = norm(addS(n, UP, nUp));
-      const mid = this.vert(c, nn, cl, sw, a, t, 0, tag);
-      if (w < 1e-4) { ids.push([mid]); continue; }
-      const lift = Math.sin(fold) * w, out = Math.cos(fold) * w;
-      const nl = norm(addS(nn, side, Math.sin(fold) * 0.8));
-      const nr = norm(addS(nn, side, -Math.sin(fold) * 0.8));
-      const l = this.vert(addS(addS(c, side, -out), n, lift), nl, mulc(cl, edge), sw * 1.15, a, t, -1, tag);
-      const r = this.vert(addS(addS(c, side, out), n, lift), nr, mulc(cl, edge), sw * 1.15, a, t, 1, tag);
-      ids.push([l, mid, r]);
+      mids.push(this.vert(c, norm(addS(n, UP, nUp)), cl, sway * (0.3 + 0.7 * t), a, t, 0, tag));
+      ws.push(width * profile(t));
     }
+    // one side's margin, strip by strip: a split row has a vertex for the strip below it and one for the strip above
+    const margin = (k) => {
+      const cut = tears ? tears[k < 0 ? 0 : 1] : [];
+      const out = [];
+      let strip = 0, hang = 0;
+      for (let i = 0; i <= segs; i++) {
+        const { p: c, n, t } = rows[i];
+        const w = ws[i];
+        const cl = colTip ? mixc(col, colTip, t) : col;
+        const a = (aoBase ?? ao) + (ao - (aoBase ?? ao)) * t;
+        const sw = sway * (0.3 + 0.7 * t) * 1.15;
+        const nn = norm(addS(n, UP, nUp));
+        const nm = norm(addS(nn, side, -k * Math.sin(fold) * 0.8));
+        const put = (sg) => {
+          if (w < 1e-4) return mids[i];
+          const ripple = wave * w * Math.sin(t * waves * Math.PI * 2 + seed * 17 + k);
+          const lift = Math.sin(fold) * w + ripple - sg * w, o = Math.cos(fold) * w;
+          return this.vert(addS(addS(c, side, k * o), n, lift), nm, mulc(cl, edge), sw * (sg ? 1.5 : 1), a, t, k, tag);
+        };
+        const here = put(hang);
+        out.push([here, here]);
+        if (cut.includes(i)) {
+          strip++;
+          hang = sag * (0.3 + 0.7 * Math.abs(Math.sin(strip * 2.7 + seed * 5 + k)));
+          out[i][1] = put(hang);
+        }
+      }
+      return out;
+    };
+    const L = margin(-1), R = margin(1);
     for (let i = 0; i < segs; i++) {
-      const a = ids[i], b = ids[i + 1];
-      if (a.length === 1 && b.length === 3) { this.tri(a[0], b[0], b[1]); this.tri(a[0], b[1], b[2]); }
-      else if (a.length === 3 && b.length === 1) { this.tri(a[0], a[1], b[0]); this.tri(a[1], a[2], b[0]); }
-      else if (a.length === 3 && b.length === 3) { this.quad(a[0], a[1], b[1], b[0]); this.quad(a[1], a[2], b[2], b[1]); }
+      this.quad(L[i][1], mids[i], mids[i + 1], L[i + 1][0]);
+      this.quad(mids[i], R[i][1], R[i + 1][0], mids[i + 1]);
     }
   }
 

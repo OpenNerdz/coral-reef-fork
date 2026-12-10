@@ -6,17 +6,23 @@
 // Instances are placed by the shader from two vec4s: iA = (x, y, z, yaw), iB = (width scale, height scale,
 // exposure, seed). Leaves are cut-outs (alpha to coverage under MSAA, an alpha test in the shadow map), lit
 // wrapped round (a twig card stands for a clump of leaves) and glowing where the sun shines through them.
+//
+// A leaf is lit as a leaf, the way the reef's corals are lit as what they are: both its faces (its underside
+// paler and dull), the relief of its veins and midrib (the atlas's normals, jungle-atlas.js deriveNormals, near
+// only), a soft wax highlight, and the sun through it from behind, yellow-green. Each leaf has its own shade,
+// and the old ones yellow from the tip, brown at the margin and spot (aLeaf, jungle-geo.js).
 import * as THREE from 'three/webgpu';
 import {
   Fn, attribute, uniform, texture, uv, vec2, vec3, vec4, float, mix, smoothstep, sin, cos, normalize, select, varyingProperty,
   positionWorld, cameraPosition, cameraViewMatrix, dot, max, clamp, fract, abs, pow, output, screenCoordinate, interleavedGradientNoise,
-  diffuseColor, normalView, positionViewDirection, BRDF_Lambert, luminance, exp, atan, floor, int,
-  hash, length, step, uniformArray,
+  positionViewDirection, luminance, exp, atan, floor, int,
+  hash, length, step, uniformArray, dFdx, dFdy, cross, inverseSqrt, sign, positionView, If,
 } from 'three/tsl';
 import { uniforms, airHaze } from '../render/optics.js';
 import { W } from './weather-uniforms.js';
 import { FLOWER_COLOURS } from './ground-material.js';
 import { windHere, pushOf } from './weather-wind.js';
+import { LeafMaterial, leafThru, leafGloss, leafShade, TRANS } from './leaf-light.js';
 
 /** Shared by every jungle material; jungle.js sets them each frame. */
 export const jungleUniforms = {
@@ -68,31 +74,48 @@ export const treeWind = Fn(([foot, seed, P0, bendM, flutM, nW]) => {
   return vec4(off, sway);
 });
 
-/** The light model of the jungle's leaves and wood: wrapped diffuse, light through the leaves, the sky's fill. */
-class JungleLight extends THREE.LightingModel {
-  direct({ lightDirection, lightColor, reflectedLight }) {
-    const thru = vInfo.x, shade = vInfo.y;
-    const ndl = dot(normalView, lightDirection);
-    const wrapK = thru.mul(0.5);
-    const wrap = clamp(ndl.add(wrapK).div(wrapK.add(1)), 0, 1);
-    const sun = lightColor.mul(shade);
-    reflectedLight.directDiffuse.addAssign(sun.mul(wrap).mul(BRDF_Lambert({ diffuseColor: diffuseColor.rgb })));
-    // through the leaves: strongest looking straight into the sun, a little from any side
-    const back = clamp(dot(positionViewDirection, lightDirection).negate(), 0, 1);
-    const glow = pow(back, 3).mul(0.8).add(0.08).mul(thru);
-    reflectedLight.directDiffuse.addAssign(sun.mul(diffuseColor.rgb).mul(vec3(0.42, 0.5, 0.2)).mul(glow));
-  }
+const aLeaf = attribute('aLeaf', 'vec4');
+const vLeaf = varyingProperty('vec4', 'vJungleLeaf'); // across, along, age, kind + seed (jungle-geo.js)
 
-  indirect(builder) {
-    const { ambientOcclusion, irradiance, reflectedLight } = builder.context;
-    reflectedLight.indirectDiffuse.addAssign(irradiance.mul(BRDF_Lambert({ diffuseColor })));
-    reflectedLight.indirectDiffuse.mulAssign(ambientOcclusion);
-  }
-}
+/** A leaf's kind (0 wood, 1 a twig card of many leaves, 2 a single big leaf, 3 a frond, 4 a leaflet, 5 a strip) and seed. */
+const kindOf = (w) => floor(w);
 
-class JungleNodeMaterial extends THREE.MeshLambertNodeMaterial {
-  setupLightingModel() { return new JungleLight(); }
-}
+/**
+ * Each leaf's own colour, from its aLeaf: a shade of its own, and age: yellowing from the tip and along the
+ * margin, a brown margin and tip, rust spots. The same in the near and far levels and the far trees' pictures,
+ * so nothing changes colour as it changes level. Returns vec4(albedo, dead) (dead: 0 green .. 1 brown).
+ */
+export const leafColour = Fn(([albedo, L]) => {
+  const kind = kindOf(L.w), seed = fract(L.w), age = L.z;
+  const leafy = step(0.5, kind), single = step(1.5, kind);
+  // a leaf's own shade: some lighter and yellower, some deeper and bluer
+  const own = fract(seed.mul(7.31)), warm = fract(seed.mul(13.7)).sub(0.5);
+  const c = albedo.mul(mix(vec3(1), vec3(warm.mul(0.1).add(1), 1, warm.mul(-0.22).add(1)).mul(own.mul(0.26).add(0.86)), leafy)).toVar();
+  const edge = abs(L.x), along = L.y;
+  // a real leaflet's midrib, paler (a painted one has its own)
+  c.mulAssign(float(1).add(smoothstep(0.3, 0.05, edge).mul(0.22).mul(step(3.5, kind)).mul(step(kind, 4.5))));
+  const dead = float(0).toVar();
+  // (most leaves are young, and a whole leaf is the one age: they skip the rest together)
+  If(age.mul(single).greaterThan(0.01), () => {
+    // a ragged line round the dying part, not a smooth band
+    const rag = sin(along.mul(31).add(seed.mul(57))).mul(0.5).add(sin(along.mul(73).add(edge.mul(9)).add(seed.mul(23))).mul(0.25));
+    const reach = max(edge.mul(0.85), along.sub(0.25).div(0.75));
+    const yellow = smoothstep(float(1).sub(age.mul(0.9)), float(1.05).sub(age.mul(0.5)), reach.add(rag.mul(0.06)));
+    const brown = smoothstep(float(1.02).sub(age.mul(0.22)), float(1.04).sub(age.mul(0.12)), reach.add(rag.mul(0.05))).mul(step(0.2, age));
+    // small rust flecks on the old big leaves, drawn out along the veins
+    const g = vec2(L.x.mul(9), along.mul(38)).add(seed.mul(41));
+    const cell = floor(g);
+    const pick = hash(cell.x.add(64).toUint().mul(73856093).bitXor(cell.y.add(64).toUint().mul(19349663)));
+    const inCell = length(fract(g).sub(0.5).mul(vec2(1, 1.8)));
+    const spot = step(float(1).sub(age.mul(age).mul(0.3)), pick).mul(smoothstep(0.3, 0.12, inCell)).mul(step(0.3, age)).mul(step(kind, 2.5));
+    const lum = luminance(c);
+    c.assign(mix(c, vec3(lum.mul(1.25), lum.mul(1.12), lum.mul(0.32)), yellow.mul(0.85)));
+    dead.assign(max(brown, spot.mul(0.75)));
+    c.assign(mix(c, vec3(0.2, 0.12, 0.05).mul(lum.mul(1.6).add(0.4)), dead));
+  });
+  return vec4(c, dead);
+});
+
 
 /** The forest's extra haze (the canopy round you closes the view in, greenish under leaves) and the air's. */
 export const jungleHaze = (rgb) => {
@@ -108,9 +131,12 @@ export const jungleHaze = (rgb) => {
  * list within reach of the shadow box is drawn whole (jungle.js adds the near trees that can cast to it; in
  * the view they are folded away, the near level shows them).
  * opts.under: a ground plant (undergrowth.js), placed by its iA/iB/iC instead (see ground-material.js).
+ * opts.flat: without the leaves' and bark's relief (a far level, where it is finer than a pixel).
  */
 export function jungleMaterial(atlas, level, opts = {}) {
-  const m = new JungleNodeMaterial({ side: THREE.DoubleSide });
+  const m = new LeafMaterial({ side: THREE.DoubleSide });
+  // the relief of the leaves and bark: the near level only (further off it is under a pixel)
+  const normals = level === 0 && !opts.flat ? atlas.userData?.normals ?? null : null;
   m.name = `jungle-${opts.under ? 'under' : 'tree'}-${level}`;
   m.fog = false;
   m.alphaTest = 0.5;
@@ -159,6 +185,7 @@ export function jungleMaterial(atlas, level, opts = {}) {
     // the sky: open over a crown, hidden by the canopy lower down a tree that stands among others
     vSky.assign(mix(expo.mul(0.35).add(0.5), float(1), up.mul(up)));
     vNW.assign(nW);
+    vLeaf.assign(aLeaf);
     vInfo.assign(vec4(aWind.z, mix(float(1), own, U.fakeShade), fade, aCol.w));
     vTint.assign(mix(vec3(1), tintOf(seed), aWind.z.mul(0.8).add(0.2)));
     if (opts.under && !shadow) {
@@ -177,14 +204,42 @@ export function jungleMaterial(atlas, level, opts = {}) {
     m.castShadowPositionNode = place(true);
     m.maskShadowNode = float(1).greaterThan(0); // the hand-over dither is the view's, not the sun's
   }
-  m.normalNode = normalize(cameraViewMatrix.mul(vec4(vNW, 0)).xyz);
+  // a leaf is seen from either side, and lit on the side you see; wood is a solid, seen from outside
+  const nView = normalize(cameraViewMatrix.mul(vec4(vNW, 0)).xyz);
+  const underside = step(0.5, kindOf(vLeaf.w)).mul(step(dot(nView, positionViewDirection), 0));
+  const tex = texture(atlas, uv());
+  const relief = normals ? texture(normals, uv()) : null;
+  m.normalNode = Fn(() => {
+    const N = nView.mul(underside.mul(-2).add(1)).toVar();
+    if (relief) {
+      // the atlas's normals, in the frame its uv makes on the surface (worked out from screen derivatives:
+      // no tangents to store)
+      const tn = relief.xyz.mul(2).sub(1);
+      const p = positionView, t = uv();
+      const dp1 = dFdx(p), dp2 = dFdy(p), duv1 = dFdx(t), duv2 = dFdy(t);
+      const dp2perp = cross(dp2, N), dp1perp = cross(N, dp1);
+      const T = dp2perp.mul(duv1.x).add(dp1perp.mul(duv2.x));
+      const B = dp2perp.mul(duv1.y).add(dp1perp.mul(duv2.y));
+      const k = inverseSqrt(max(max(dot(T, T), dot(B, B)), 1e-24)).mul(sign(dot(dp1, dp2perp)));
+      N.assign(normalize(T.mul(k.mul(tn.x)).add(B.mul(k.mul(tn.y))).add(N.mul(tn.z))));
+    }
+    return N;
+  })();
   m.aoNode = vSky;
 
-  const tex = texture(atlas, uv());
   const pal = uniformArray(FLOWER_COLOURS, 'color');
   m.colorNode = Fn(() => {
     const albedo = tex.rgb.mul(aCol.rgb).mul(vTint).toVar();
     albedo.assign(mix(albedo, vec3(luminance(albedo)), vInfo.w));
+    const own = leafColour(albedo, vLeaf);
+    albedo.assign(own.rgb);
+    // the underside: paler, greyer, duller
+    albedo.assign(mix(albedo, mix(albedo, vec3(luminance(albedo)).mul(vec3(0.95, 1.12, 1.0)), 0.35).mul(1.18), underside));
+    const leaf = step(0.5, kindOf(vLeaf.w));
+    const wax = relief ? relief.a : leaf.mul(0.42);
+    leafGloss.assign(wax.mul(float(1).sub(own.a)).mul(float(1).sub(underside.mul(0.65))).add(W.wet.mul(0.4).mul(leaf)).min(1));
+    leafThru.assign(vInfo.x.mul(float(1).sub(own.a.mul(0.6))));
+    leafShade.assign(vInfo.y);
     if (opts.under) {
       const cell = floor(vBloom.xyz);
       const pick = hash(cell.x.add(64).toUint().mul(73856093).bitXor(cell.y.add(64).toUint().mul(19349663)).bitXor(cell.z.add(64).toUint().mul(83492791)));
@@ -288,10 +343,12 @@ export function impostorMaterial(info) {
     const wrap = clamp(ndl.add(thru.mul(0.5)).div(thru.mul(0.5).add(1)), 0, 1);
     const sun = uniforms.sunLight.mul(1 / Math.PI);
     const hemi = mix(uniforms.airGroundFill, uniforms.airSkyFill, N.y.mul(0.5).add(0.5));
-    const back = clamp(dot(V, L).negate(), 0, 1);
-    const glow = pow(back, 3).mul(0.8).add(0.08).mul(thru).mul(Math.PI);
+    // light through the leaves, from the sun and the sky, as the meshes have it (leaf-light.js)
+    const back = clamp(dot(V, L).negate(), 0, 1), behind = clamp(ndl.negate(), 0, 1);
+    const glow = behind.mul(0.55).add(pow(back, 4).mul(0.75)).add(0.05).mul(thru).mul(Math.PI);
+    const far = mix(uniforms.airGroundFill, uniforms.airSkyFill, N.y.mul(-0.5).add(0.5)).mul(thru).mul(1.4);
     albedo.mulAssign(float(1).sub(W.wet.mul(0.14)));
-    const rgb = albedo.mul(sun.mul(wrap.add(glow.mul(vec3(0.42, 0.5, 0.2)))).add(hemi));
+    const rgb = albedo.mul(sun.mul(wrap.add(glow.mul(TRANS))).add(hemi).add(far.mul(TRANS)));
     return vec4(rgb, a);
   })();
   // which ring this pixel shows (dithered between the two nearest the eye), and the hand-over from the meshes
@@ -314,12 +371,13 @@ export function captureMaterial(atlas, mode) {
   m.toneMapped = false;
   const tex = texture(atlas, uv());
   const vN = varyingProperty('vec3', 'vCapN');
-  m.positionNode = Fn(() => { vN.assign(attribute('normal', 'vec3')); return attribute('position', 'vec3'); })();
+  m.positionNode = Fn(() => { vN.assign(attribute('normal', 'vec3')); vLeaf.assign(aLeaf); return attribute('position', 'vec3'); })();
   if (mode === 'albedo') {
     m.colorNode = Fn(() => {
       const albedo = tex.rgb.mul(aCol.rgb).toVar();
       albedo.assign(mix(albedo, vec3(luminance(albedo)), aCol.w));
-      return vec4(albedo, tex.a);
+      // each leaf's own shade and age, as the meshes have them
+      return vec4(leafColour(albedo, vLeaf).rgb, tex.a);
     })();
   } else {
     m.colorNode = vec4(normalize(vN).mul(0.5).add(0.5), tex.a);

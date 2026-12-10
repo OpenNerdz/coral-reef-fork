@@ -2,7 +2,7 @@
 // boulders and outcrops, bleached driftwood, and the shells, coral rubble and dried seagrass of the wrack line.
 // Like the plants, each shape is a Kit built from a seed (and a level of detail where it matters).
 import { noise3 } from '../core/noise.js';
-import { Kit, lin, mixc, mulc, v3, add, addS, scl, norm, cross, dirOf, UP, rand, dot } from './ground-kit.js';
+import { Kit, lin, mixc, mulc, v3, add, sub, addS, scl, norm, cross, dirOf, UP, rand, dot } from './ground-kit.js';
 
 const TAU = Math.PI * 2;
 
@@ -100,46 +100,91 @@ const barkCol = (base, r) => (t) => mulc(base, 0.85 + 0.3 * r());
 
 /**
  * A fallen log along +x, length 1 and about 0.07 in radius (the instance stretches it: scale = length,
- * yScale = girth). Broken or sawn ends, a couple of branch stubs, moss where it faces up.
+ * yScale = girth). Knobbly and a little bent; both ends broken, jagged, the end grain showing pale round a
+ * rotten heart; a couple of capped branch stubs; bracket fungi along the shaded flank; moss where it faces up
+ * (ground-material.js: tag 3 is mossy bark).
  */
 export function log(seed, lod) {
   const r = rand(seed);
   const K = new Kit();
-  const segs = [10, 5][lod], sides = [8, 6][lod];
+  const segs = [16, 6][lod], sides = [12, 7][lod];
   const R = 0.07;
-  const sag = r.range(-0.015, 0.01), kink = r.range(-0.04, 0.04);
+  const sag = r.range(-0.015, 0.01), kink = r.range(-0.04, 0.04), ph = r() * 10;
   const pts = [];
   for (let i = 0; i <= segs; i++) {
     const t = i / segs;
     pts.push(v3(t - 0.5, R * 0.72 + sag * Math.sin(Math.PI * t), kink * Math.sin(t * 3.1)));
   }
-  const bark = mixc(lin('#4a3c2e'), lin('#6a5844'), r());
-  const radius = (t) => R * (1.08 - 0.2 * t) * (1 + 0.06 * Math.sin(t * 17 + seed));
+  // (weathered: greyer and paler than living bark)
+  const bark = mixc(lin('#5e5244'), lin('#857563'), r());
+  const radius = (t) => R * (1.08 - 0.2 * t) * (1 + 0.06 * Math.sin(t * 17 + seed) + 0.035 * Math.sin(t * 43 + ph));
   const rings = K.tube(pts, radius, sides, bark, { tag: 3, ao: () => 0.9, colAt: barkCol(bark, r) });
-  const wood = lin('#7a6248');
-  K.cap(rings[0], add(pts[0], v3(-0.012, 0, 0)), [-1, 0, 0], wood, 0);
-  K.cap(rings[rings.length - 1], add(pts[segs], v3(0.02, r.range(-0.01, 0.01), 0)), [1, 0, 0], wood, 0);
+  // a triangle facing the way it should (the builders' windings differ)
+  const face = (a, b, c, n) => {
+    const P = (i) => [K.p[i * 3], K.p[i * 3 + 1], K.p[i * 3 + 2]];
+    const x = cross(sub(P(b), P(a)), sub(P(c), P(a)));
+    if (x[0] * n[0] + x[1] * n[1] + x[2] * n[2] < 0) K.tri(a, c, b); else K.tri(a, b, c);
+  };
+  // a broken end: the bark torn back in teeth, the end grain pale round a dark, rotten heart
+  const broken = (ring, centre, dx, reach) => {
+    for (const i of ring) K.p[i * 3] += dx * (r() < 0.3 ? r.range(0.4, 1) : r.range(0, 0.25)) * reach;
+    if (lod) return;
+    const n = [dx, 0, 0], rot = r() < 0.6;
+    const heart = rot ? lin('#2e2016') : lin('#8a6a48'), grain = mixc(lin('#a88a64'), lin('#c4aa82'), r()), rim = lin('#5c4430');
+    const c = K.vert(add(centre, v3(dx * (rot ? -0.01 : 0.004), 0, 0)), n, heart, 0, 0.6, 0, 3, 0);
+    const pos = (i) => [K.p[i * 3], K.p[i * 3 + 1], K.p[i * 3 + 2]];
+    const mid = ring.map((i) => {
+      const p = pos(i);
+      const q = [centre[0] + dx * r.range(0, 0.35) * reach, centre[1] + (p[1] - centre[1]) * 0.62, centre[2] + (p[2] - centre[2]) * 0.62];
+      return K.vert(q, n, mulc(grain, 0.85 + 0.25 * r()), 0, 0.85, 0.6, 3, 0);
+    });
+    const out = ring.map((i) => K.vert(pos(i), n, rim, 0, 0.8, 1, 3, 0));
+    for (let k = 0; k < ring.length; k++) {
+      const k1 = (k + 1) % ring.length;
+      face(c, mid[k], mid[k1], n);
+      face(mid[k], out[k], out[k1], n); face(mid[k], out[k1], mid[k1], n);
+    }
+  };
+  const first = rings[0].slice(0, sides), last = rings[rings.length - 1].slice(0, sides);
+  broken(first, pts[0], -1, 0.03);
+  broken(last, pts[segs], 1, 0.05);
   if (lod === 0) {
+    // branch stubs: from inside the log out through the bark, flared at the foot, broken off
     for (let k = 0; k < 2; k++) {
       const t = r.range(0.25, 0.8);
       const at = pts[Math.round(t * segs)];
-      const dir = norm(v3(r.range(-0.3, 0.6), r.range(0.3, 1), r.sign() * r.range(0.4, 1)));
-      const end = addS(at, dir, r.range(0.08, 0.16));
-      K.tube([at, end], (u) => R * 0.35 * (1 - u * 0.5), 4, bark, { tag: 3, ao: () => 0.85 });
+      const dir = norm(v3(r.range(-0.2, 0.5), r.range(0.3, 1), r.sign() * r.range(0.4, 1)));
+      const L = radius(t) + r.range(0.05, 0.12);
+      const sp = [at, addS(at, dir, radius(t) * 0.85), addS(at, dir, (radius(t) + L) / 2), addS(at, dir, L)];
+      const sr = K.tube(sp, (u) => R * 0.22 * (1 - u * 0.45) * (u < 0.34 ? 1 + (0.34 - u) * 1.6 : 1), 6, bark, { tag: 3, ao: () => 0.85 });
+      const end = sr[sr.length - 1].slice(0, 6);
+      const tip = K.vert(addS(sp[2], dir, R * 0.06), dir, lin('#8a7050'), 0, 0.8, 0, 3, 0);
+      const ends = end.map((i) => K.vert([K.p[i * 3], K.p[i * 3 + 1], K.p[i * 3 + 2]], dir, lin('#7a6046'), 0, 0.8, 1, 3, 0));
+      for (let q = 0; q < 6; q++) face(tip, ends[q], ends[(q + 1) % 6], dir);
     }
-    // bracket fungi in a run along the shaded flank, cream to ochre (the log is stretched by its length along x,
-    // so they are made short in x)
+    // bracket fungi in tiers along the shaded flank: shelves, cream to ochre, banded on top, pale beneath (the
+    // log is stretched by its length along x, so they are made short in x)
     const side = r.sign();
     const fungus = r.pick([lin('#d9cdb0'), lin('#c79a58'), lin('#e4dccb'), lin('#a8743c')]);
     const t0 = r.range(0.2, 0.6);
-    for (let k = Math.floor(r.range(2, 7)); k > 0; k--) {
-      const t = t0 + r.range(0, 0.3);
+    for (let k = Math.floor(r.range(3, 8)); k > 0; k--) {
+      const t = Math.min(0.95, t0 + r.range(0, 0.3));
       const at = pts[Math.min(segs, Math.round(t * segs))];
-      const up = r.range(-0.2, 0.5);
-      const rr = radius(t) * 1.02;
-      const c = add(at, v3(0, Math.sin(up) * rr, side * Math.cos(up) * rr));
-      const s = r.range(0.6, 1.2);
-      K.lump(c, v3(0.008 * s, 0.003 * s, 0.012 * s), (u, h) => mixc(mulc(fungus, 0.7), fungus, h), { detail: 1, ao: 0.9, aoBottom: 0.6, tag: 0 });
+      const up = r.range(-0.15, 0.6), rr = radius(t) * 0.97;
+      const out = [0, Math.sin(up) * 0.35, side * Math.cos(up)];
+      const c = add(at, v3(r.range(-0.03, 0.03), Math.sin(up) * rr, side * Math.cos(up) * rr));
+      const size = R * r.range(0.18, 0.4);
+      const n = 8, topN = [], botN = [];
+      const topC = K.vert(addS(addS(c, UP, size * 0.3), out, size * 0.15), UP, mulc(fungus, 0.55), 0, 0.85, 0, 3, 0);
+      const botC = K.vert(addS(c, UP, -size * 0.06), [0, -1, 0], mulc(lin('#e8e0cc'), 0.8), 0, 0.6, 0, 3, 0);
+      for (let i = 0; i <= n; i++) {
+        const a = (i / n) * Math.PI, wob = 1 + 0.12 * Math.sin(i * 2.3 + k);
+        const p = add(addS(c, out, Math.sin(a) * size * wob), v3(-Math.cos(a) * size * 0.6, 0, 0));
+        const nt = norm(add(scl(UP, 0.8), scl(out, 0.4 * Math.sin(a))));
+        topN.push(K.vert(p, nt, mixc(fungus, lin('#efe6d2'), 0.5), 0, 1, 1, 3, 0));
+        botN.push(K.vert(p, [0, -1, 0], lin('#d8ccb2'), 0, 0.6, 1, 3, 0));
+      }
+      for (let i = 0; i < n; i++) { face(topC, topN[i], topN[i + 1], UP); face(botC, botN[i], botN[i + 1], [0, -1, 0]); }
     }
   }
   return K;

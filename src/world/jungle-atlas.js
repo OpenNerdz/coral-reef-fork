@@ -50,7 +50,11 @@ export const REG = {
   sprayB1:   {x: 1280, y: 1536, w: 256, h: 512},
   sprayB2:   {x: 1536, y: 1536, w: 256, h: 512},
   deadFrond: {x: 1792, y: 1024, w: 256, h: 1024},
+  blank:     {x: 1800, y: 776, w: 48, h: 48},     // plain white: leaves made of real geometry take their colour from it
 };
+
+/** The mean colour (linear) of what is painted in a region, for real leaflets that stand in for painted ones. */
+export const MEANS = {};
 
 /** Atlas UV for a point (u,v in 0..1) inside a region; v=0 is the region's top edge. The 6 px inset keeps
  *  bilinear filtering on the smaller mip levels from reaching into the neighbouring region (an opaque
@@ -170,28 +174,43 @@ function paintBanana(ctx, r, rnd) {
   outline();
   ctx.clip();
   const g = ctx.createLinearGradient(0, bot, 0, top);
-  g.addColorStop(0, hsl(78, 48, 34)); g.addColorStop(0.5, hsl(84, 52, 38)); g.addColorStop(1, hsl(88, 50, 33));
+  g.addColorStop(0, hsl(80, 46, 33)); g.addColorStop(0.5, hsl(86, 50, 36)); g.addColorStop(1, hsl(90, 48, 32));
   ctx.fillStyle = g; ctx.fillRect(r.x, r.y, r.w, r.h);
-  ctx.fillStyle = hsl(90, 40, 22, 0.25); ctx.fillRect(cx, r.y, W + 4, r.h); // one half in shade
-  for (let y = bot; y > top; y -= 4) {
-    ctx.strokeStyle = (y / 4) % 2 ? hsl(80, 40, 50, 0.16) : hsl(90, 50, 18, 0.18);
-    ctx.lineWidth = 1.3;
-    ctx.beginPath(); ctx.moveTo(cx, y); ctx.lineTo(cx - W, y - W * 0.42); ctx.moveTo(cx, y); ctx.lineTo(cx + W, y - W * 0.42); ctx.stroke();
+  // paler toward the midrib, deeper toward the margins
+  for (const s of [-1, 1]) {
+    const gx = ctx.createLinearGradient(cx, 0, cx + s * W, 0);
+    gx.addColorStop(0, hsl(70, 45, 52, 0.28)); gx.addColorStop(0.25, hsl(80, 45, 45, 0.08)); gx.addColorStop(0.8, hsl(95, 50, 18, 0)); gx.addColorStop(1, hsl(95, 50, 16, 0.22));
+    ctx.fillStyle = gx; ctx.fillRect(s > 0 ? cx : cx - W - 4, r.y, W + 4, r.h);
   }
-  // tears along veins (wind-shredded leaves)
+  // soft mottling, as on a real leaf
+  for (let k = 0; k < 90; k++) {
+    ctx.fillStyle = rnd() < 0.5 ? hsl(78 + rnd() * 16, 50, 44, 0.07) : hsl(100, 45, 16, 0.08);
+    ctx.beginPath(); ctx.ellipse(cx + (rnd() - 0.5) * 2 * W, top + rnd() * H, 6 + rnd() * 22, 10 + rnd() * 40, 0.4, 0, 6.283); ctx.fill();
+  }
+  // the lateral veins: fine, close and parallel, running out from the midrib and on toward the tip
+  for (let y = bot; y > top - W * 0.5; y -= 3) {
+    const k = Math.round((bot - y) / 3);
+    ctx.strokeStyle = k % 4 === 0 ? hsl(72, 40, 58, 0.34) : k % 2 ? hsl(95, 45, 14, 0.2) : hsl(80, 40, 50, 0.14);
+    ctx.lineWidth = k % 4 === 0 ? 1.3 : 1;
+    ctx.beginPath(); ctx.moveTo(cx - 4, y); ctx.quadraticCurveTo(cx - W * 0.5, y - W * 0.1, cx - W - 2, y - W * 0.5);
+    ctx.moveTo(cx + 4, y); ctx.quadraticCurveTo(cx + W * 0.5, y - W * 0.1, cx + W + 2, y - W * 0.5); ctx.stroke();
+  }
+  // the odd nick in the margin (the big tears are cut in the geometry, jungle-geo.js frond)
   ctx.globalCompositeOperation = 'destination-out';
-  for (let k = 0; k < 9; k++) {
-    const y = top + H * (0.15 + 0.75 * rnd()), s = rnd() < 0.5 ? -1 : 1, d = W * (0.15 + 0.2 * rnd());
+  for (let k = 0; k < 6; k++) {
+    const y = top + H * (0.2 + 0.7 * rnd()), s = rnd() < 0.5 ? -1 : 1, d = W * (0.05 + 0.08 * rnd());
     ctx.beginPath();
-    ctx.moveTo(cx + s * d, y - d * 0.42);
-    ctx.lineTo(cx + s * (W + 6), y - (W + 6) * 0.42 - 1.5);
-    ctx.lineTo(cx + s * (W + 6), y - (W + 6) * 0.42 + 2.5 + rnd() * 3);
+    ctx.moveTo(cx + s * (W - d), y - (W - d) * 0.5);
+    ctx.lineTo(cx + s * (W + 6), y - (W + 6) * 0.5 - 1.5);
+    ctx.lineTo(cx + s * (W + 6), y - (W + 6) * 0.5 + 2.5 + rnd() * 3);
     ctx.closePath(); ctx.fill();
   }
   ctx.globalCompositeOperation = 'source-over';
   ctx.restore();
-  ctx.save(); outline(); ctx.strokeStyle = hsl(40, 35, 30, 0.6); ctx.lineWidth = 2.5; ctx.stroke(); ctx.restore();
-  taperLine(ctx, cx, bot, cx, top + 10, 12, 3, hsl(70, 35, 66));
+  ctx.save(); outline(); ctx.strokeStyle = hsl(50, 35, 34, 0.55); ctx.lineWidth = 2; ctx.stroke(); ctx.restore();
+  // the midrib: a broad pale channel with a crease down it
+  taperLine(ctx, cx, bot, cx, top + 10, 16, 3, hsl(68, 38, 60));
+  taperLine(ctx, cx + 1, bot, cx + 0.5, top + 14, 3, 0.6, hsl(70, 30, 40, 0.6));
 }
 
 function paintHeart(ctx, r, rnd, dark) {
@@ -569,21 +588,51 @@ function paintVine(ctx, r, rnd) {
 }
 
 function paintPalmTrunk(ctx, r, rnd) {
-  ctx.fillStyle = hsl(36, 12, 40); ctx.fillRect(r.x, r.y, r.w, r.h);
-  for (let k = 0; k < 2600; k++) {
-    ctx.fillStyle = hsl(30 + rnd() * 20, 10 + rnd() * 15, 25 + rnd() * 30, 0.35);
-    ctx.fillRect(r.x + rnd() * r.w, r.y + rnd() * r.h, 1 + rnd() * 3, 3 + rnd() * 10);
+  // grey-brown, finely fibrous, weathered paler; the old leaf scars are rings, but uneven ones: each a groove
+  // of its own thickness, broken in places, with a raised lip over it and the bark between swelling a little;
+  // cracks between them, lichen in crusts. (Tiles round the trunk.)
+  const TAU = Math.PI * 2, wrapSin = (x, k, ph) => Math.sin(((x - r.x) / r.w) * TAU * k + ph);
+  ctx.fillStyle = hsl(34, 10, 42); ctx.fillRect(r.x, r.y, r.w, r.h);
+  for (let k = 0; k < 3200; k++) {
+    ctx.fillStyle = hsl(28 + rnd() * 22, 8 + rnd() * 14, 26 + rnd() * 34, 0.3);
+    ctx.fillRect(r.x + rnd() * r.w, r.y + rnd() * r.h, 1 + rnd() * 2, 6 + rnd() * 22);
   }
-  for (let y = r.y + 6; y < r.y + r.h - 4; y += 22 + rnd() * 12) {
-    ctx.strokeStyle = hsl(30, 18, 18, 0.8); ctx.lineWidth = 2.5 + rnd() * 1.5;
-    ctx.beginPath();
-    for (let x = r.x; x <= r.x + r.w; x += 16) { const yy = y + Math.sin(x * 0.05 + y) * 2; x === r.x ? ctx.moveTo(x, yy) : ctx.lineTo(x, yy); }
-    ctx.stroke();
-    ctx.strokeStyle = hsl(40, 15, 62, 0.35); ctx.lineWidth = 2;
-    ctx.beginPath(); ctx.moveTo(r.x, y + 4); ctx.lineTo(r.x + r.w, y + 4); ctx.stroke();
+  // weathering: long paler and darker streaks down the trunk
+  for (let k = 0; k < 14; k++) {
+    const x = r.x + rnd() * r.w, w = 6 + rnd() * 26;
+    const g = ctx.createLinearGradient(x - w, 0, x + w, 0);
+    const c = rnd() < 0.5 ? [40, 8, 62] : [26, 14, 20];
+    g.addColorStop(0, hsl(c[0], c[1], c[2], 0)); g.addColorStop(0.5, hsl(c[0], c[1], c[2], 0.16)); g.addColorStop(1, hsl(c[0], c[1], c[2], 0));
+    ctx.fillStyle = g; ctx.fillRect(x - w, r.y, 2 * w, r.h);
   }
-  // lichen patches
-  for (let k = 0; k < 40; k++) { ctx.fillStyle = hsl(70, 20, 60, 0.18); ctx.beginPath(); ctx.ellipse(r.x + rnd() * r.w, r.y + rnd() * r.h, 6 + rnd() * 14, 4 + rnd() * 8, 0, 0, 6.283); ctx.fill(); }
+  let y = r.y + 8;
+  while (y < r.y + r.h - 10) {
+    const gap = 26 + rnd() * 30, ph = rnd() * TAU, ph2 = rnd() * TAU, tilt = (rnd() - 0.5) * 8;
+    const ringY = (x) => y + wrapSin(x, 1, ph) * tilt + wrapSin(x, 3, ph2) * 2;
+    // the bark between this scar and the next swells: lit above, shaded under the lip
+    const g = ctx.createLinearGradient(0, y, 0, y + gap);
+    g.addColorStop(0, hsl(30, 14, 22, 0.35)); g.addColorStop(0.25, hsl(36, 10, 50, 0.12)); g.addColorStop(0.8, hsl(36, 10, 56, 0.1)); g.addColorStop(1, hsl(30, 12, 30, 0.2));
+    ctx.fillStyle = g; ctx.fillRect(r.x, y, r.w, gap);
+    // the groove, its thickness changing round the trunk and broken here and there
+    for (let x = r.x; x < r.x + r.w; x += 4) {
+      const th = 1.6 + 2.4 * (0.5 + 0.5 * wrapSin(x, 2, ph + 1)) * (0.7 + 0.6 * rnd());
+      if (rnd() < 0.06) continue;
+      ctx.fillStyle = hsl(28, 18, 14, 0.85); ctx.fillRect(x, ringY(x) - th / 2, 4.5, th);
+      ctx.fillStyle = hsl(38, 12, 64, 0.4); ctx.fillRect(x, ringY(x) - th / 2 - 2.5, 4.5, 1.6);
+    }
+    // cracks down from the scar
+    for (let k = Math.floor(rnd() * 5); k > 0; k--) {
+      const x = r.x + rnd() * r.w, L = 6 + rnd() * gap * 0.7;
+      ctx.strokeStyle = hsl(28, 16, 16, 0.6); ctx.lineWidth = 1 + rnd();
+      ctx.beginPath(); ctx.moveTo(x, ringY(x) + 2); ctx.lineTo(x + (rnd() - 0.5) * 3, ringY(x) + L); ctx.stroke();
+    }
+    y += gap;
+  }
+  // lichen: pale grey-green crusts and a few white spots
+  for (let k = 0; k < 60; k++) {
+    ctx.fillStyle = rnd() < 0.7 ? hsl(75, 14, 62, 0.22) : hsl(60, 8, 82, 0.3);
+    ctx.beginPath(); ctx.ellipse(r.x + rnd() * r.w, r.y + rnd() * r.h, 3 + rnd() * 14, 2 + rnd() * 9, rnd(), 0, 6.283); ctx.fill();
+  }
 }
 
 function paintFernTrunk(ctx, r, rnd) {
@@ -730,12 +779,142 @@ export function paintAtlas(bark, size = 2048) {
   paintNeedles(ctx, REG.needles, rnd);
   paintStrap(ctx, REG.strap, rnd);
   paintFlower(ctx, REG.flower, rnd);
+  ctx.fillStyle = '#ffffff'; ctx.fillRect(REG.blank.x, REG.blank.y, REG.blank.w, REG.blank.h);
 
   const img = ctx.getImageData(0, 0, size, size);
   const k = size / ATLAS, rects = Object.values(REG).map(r => ({x: r.x * k, y: r.y * k, w: r.w * k, h: r.h * k}));
   const d = new Uint8Array(img.data.buffer);
+  const lin = (c) => ((c / 255) <= 0.04045 ? c / 255 / 12.92 : Math.pow((c / 255 + 0.055) / 1.055, 2.4));
+  for (const name of ['palm', 'fern', 'fernG', 'deadFrond']) {
+    const r = REG[name], m = [0, 0, 0];
+    let n = 0;
+    for (let y = Math.floor(r.y * size / ATLAS); y < (r.y + r.h) * size / ATLAS; y += 2) for (let x = Math.floor(r.x * size / ATLAS); x < (r.x + r.w) * size / ATLAS; x += 2) {
+      const i = (y * size + x) * 4;
+      if (d[i + 3] > 200) { m[0] += lin(d[i]); m[1] += lin(d[i + 1]); m[2] += lin(d[i + 2]); n++; }
+    }
+    MEANS[name] = m.map((v) => v / Math.max(1, n));
+  }
   fillTransparent(d, size, rects);
   return buildMips(d, size, rects);
+}
+
+/**
+ * How each region's surface stands out of its painting (deriveNormals): `relief` how steeply it is tilted by
+ * what is painted on it (veins, the shaded half of a folded leaf, bark furrows, a palm's ring scars), `edge`
+ * how much a leaf's outline rolls its surface down at the margin, `fine` the share of the relief that comes
+ * from fine detail rather than broad shading, `gloss` its wax (0 bark .. 1 a glossy leaf).
+ */
+const SURFACE = {
+  palm: {relief: 2.2, edge: 0.7, fine: 0.7, gloss: 0.6}, fern: {relief: 1.8, edge: 0.6, fine: 0.7, gloss: 0.3},
+  banana: {relief: 3.4, edge: 0.4, fine: 0.85, gloss: 0.55}, vine: {relief: 2, edge: 0.6, fine: 0.6, gloss: 0.35},
+  sprayA1: {relief: 2.2, edge: 0.8, fine: 0.55, gloss: 0.4}, sprayA2: {relief: 2.2, edge: 0.8, fine: 0.55, gloss: 0.4},
+  sprayB1: {relief: 2.2, edge: 0.8, fine: 0.55, gloss: 0.35}, sprayB2: {relief: 2.2, edge: 0.8, fine: 0.55, gloss: 0.35},
+  bushS1: {relief: 2.2, edge: 0.9, fine: 0.55, gloss: 0.7}, bushS2: {relief: 2.2, edge: 0.9, fine: 0.55, gloss: 0.7},
+  heart: {relief: 2.6, edge: 0.6, fine: 0.75, gloss: 0.6}, leafA: {relief: 2.2, edge: 0.6, fine: 0.7, gloss: 0.55},
+  leafB: {relief: 2.2, edge: 0.6, fine: 0.7, gloss: 0.5}, bract: {relief: 1.8, edge: 0.6, fine: 0.6, gloss: 0.7},
+  herb: {relief: 1.4, edge: 0.5, fine: 0.6, gloss: 0.25}, fernG: {relief: 2, edge: 0.7, fine: 0.6, gloss: 0.3},
+  fernH: {relief: 2, edge: 0.7, fine: 0.6, gloss: 0.3}, palmTrunk: {relief: 2.6, edge: 0, fine: 0.55, gloss: 0.04},
+  fernTrunk: {relief: 3.4, edge: 0, fine: 0.5, gloss: 0.03}, bark: {relief: 4.2, edge: 0, fine: 0.5, gloss: 0.03},
+  fan: {relief: 2.4, edge: 0.6, fine: 0.7, gloss: 0.5}, palmate: {relief: 2, edge: 0.7, fine: 0.7, gloss: 0.45},
+  needles: {relief: 1.3, edge: 0.4, fine: 0.6, gloss: 0.2}, strap: {relief: 2, edge: 0.4, fine: 0.7, gloss: 0.55},
+  flower: {relief: 1.4, edge: 0.5, fine: 0.6, gloss: 0.35}, deadFrond: {relief: 2, edge: 0.6, fine: 0.7, gloss: 0.08},
+  bladeA: {relief: 1.2, edge: 0.4, fine: 0.6, gloss: 0.2}, bladeB: {relief: 1.2, edge: 0.4, fine: 0.6, gloss: 0.2},
+  bladeC: {relief: 1.2, edge: 0.4, fine: 0.6, gloss: 0.2}, bladeD: {relief: 1.2, edge: 0.4, fine: 0.6, gloss: 0.2},
+  tallA: {relief: 1.2, edge: 0.4, fine: 0.6, gloss: 0.2}, tallB: {relief: 1.2, edge: 0.4, fine: 0.6, gloss: 0.2},
+  blank: {relief: 0, edge: 0, fine: 0, gloss: 0.55},
+};
+
+const RELIEF = 4;
+
+/** Separable box blur of a float image of `size`², radius r texels, into `out` (tmp is scratch). */
+function boxBlur(src, out, tmp, size, r) {
+  const n = 2 * r + 1;
+  for (let y = 0; y < size; y++) {
+    const row = y * size;
+    let acc = 0;
+    for (let x = -r; x <= r; x++) acc += src[row + Math.min(size - 1, Math.max(0, x))];
+    for (let x = 0; x < size; x++) {
+      tmp[row + x] = acc / n;
+      acc += src[row + Math.min(size - 1, x + r + 1)] - src[row + Math.max(0, x - r)];
+    }
+  }
+  for (let x = 0; x < size; x++) {
+    let acc = 0;
+    for (let y = -r; y <= r; y++) acc += tmp[Math.min(size - 1, Math.max(0, y)) * size + x];
+    for (let y = 0; y < size; y++) {
+      out[y * size + x] = acc / n;
+      acc += tmp[Math.min(size - 1, y + r + 1) * size + x] - tmp[Math.max(0, y - r) * size + x];
+    }
+  }
+}
+
+/**
+ * The atlas's surface relief, from its own painting: a normal for every texel in the atlas's own axes (x along
+ * u, y along v, z out of the surface) and the region's gloss in alpha, with the same mip chain shape as the
+ * colour (each level a coverage-weighted mean, so cut-out edges do not tilt toward empty texels). Light
+ * strokes on a leaf (veins, a midrib) stand up and dark ones (its shaded half, the gap between leaflets) sink,
+ * a leaf's margin rolls under, bark furrows and palm rings are cut in. colour: paintAtlas's levels.
+ */
+export function deriveNormals(colour, size) {
+  const d = colour[0].data, N = size * size, k = size / ATLAS;
+  const lum = new Float32Array(N), alpha = new Float32Array(N), a = new Float32Array(N), b = new Float32Array(N), tmp = new Float32Array(N);
+  for (let i = 0; i < N; i++) {
+    lum[i] = (0.3 * d[i * 4] + 0.59 * d[i * 4 + 1] + 0.11 * d[i * 4 + 2]) / 255;
+    alpha[i] = d[i * 4 + 3] / 255;
+  }
+  // fine relief: the painting less its own blur (strokes a few texels wide); broad relief: less a wider blur
+  const r1 = Math.max(1, Math.round(3 * k)), r2 = Math.max(2, Math.round(10 * k)), ra = Math.max(1, Math.round(3 * k));
+  boxBlur(lum, a, tmp, size, r1);
+  boxBlur(lum, b, tmp, size, r2);
+  const fineL = new Float32Array(N), broadL = new Float32Array(N);
+  for (let i = 0; i < N; i++) { fineL[i] = lum[i] - a[i]; broadL[i] = a[i] - b[i]; }
+  boxBlur(alpha, a, tmp, size, ra); // the outline, softened: a leaf's surface rolls down to its edge
+  const H = new Float32Array(N);
+  const params = new Float32Array(N * 2); // relief, gloss for every texel (outside every region: flat, matte)
+  for (const [name, r] of Object.entries(REG)) {
+    const s = SURFACE[name] ?? {relief: 1.5, edge: 0.5, fine: 0.6, gloss: 0.3};
+    const x0 = Math.floor(r.x * k), y0 = Math.floor(r.y * k), x1 = Math.min(size, Math.ceil((r.x + r.w) * k)), y1 = Math.min(size, Math.ceil((r.y + r.h) * k));
+    for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++) {
+      const i = y * size + x;
+      H[i] = s.fine * fineL[i] * 2.2 + (1 - s.fine) * broadL[i] + s.edge * 0.35 * a[i];
+      params[i * 2] = s.relief; params[i * 2 + 1] = s.gloss;
+    }
+  }
+  const out = new Uint8Array(N * 4);
+  for (let y = 0; y < size; y++) for (let x = 0; x < size; x++) {
+    // slope per texel of the 2048 design, whatever size this atlas is painted at
+    const i = y * size + x, s = params[i * 2] * k * RELIEF;
+    const dx = H[y * size + Math.min(size - 1, x + 1)] - H[y * size + Math.max(0, x - 1)];
+    const dy = H[Math.min(size - 1, y + 1) * size + x] - H[Math.max(0, y - 1) * size + x];
+    let nx = -dx * s * 0.5, ny = -dy * s * 0.5;
+    // never steeper than about 55 degrees: the lighting has no shadowing of its own to hide it
+    const t = Math.hypot(nx, ny);
+    if (t > 1.4) { nx *= 1.4 / t; ny *= 1.4 / t; }
+    const l = Math.hypot(nx, ny, 1);
+    out[i * 4] = Math.round((nx / l * 0.5 + 0.5) * 255);
+    out[i * 4 + 1] = Math.round((ny / l * 0.5 + 0.5) * 255);
+    out[i * 4 + 2] = Math.round((1 / l * 0.5 + 0.5) * 255);
+    out[i * 4 + 3] = Math.round(params[i * 2 + 1] * 255);
+  }
+  // mips: means weighted by the colour's coverage at the level above
+  const levels = [{data: out, width: size, height: size}];
+  let src = out, w = size, lv = 0;
+  while (w > 1) {
+    const nw = w >> 1, dst = new Uint8Array(nw * nw * 4), cov = colour[lv].data;
+    for (let y = 0; y < nw; y++) for (let x = 0; x < nw; x++) {
+      const o = (y * nw + x) * 4;
+      let sx = 0, sy = 0, sz = 0, sg = 0, sw = 0;
+      for (const [ox, oy] of [[0, 0], [1, 0], [0, 1], [1, 1]]) {
+        const j = ((2 * y + oy) * w + 2 * x + ox) * 4, wt = cov[j + 3] + 1;
+        sx += (src[j] - 127.5) * wt; sy += (src[j + 1] - 127.5) * wt; sz += (src[j + 2] - 127.5) * wt; sg += src[j + 3]; sw += wt;
+      }
+      // the mean of tilted normals is shorter than 1: kept short (a rough surface lights flatter), not renormalised
+      dst[o] = Math.round(sx / sw + 127.5); dst[o + 1] = Math.round(sy / sw + 127.5); dst[o + 2] = Math.round(sz / sw + 127.5); dst[o + 3] = Math.round(sg / 4);
+    }
+    levels.push({data: dst, width: nw, height: nw});
+    src = dst; w = nw; lv++;
+  }
+  return levels;
 }
 
 /**

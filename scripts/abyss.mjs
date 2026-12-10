@@ -155,6 +155,9 @@ for (const d of DEPTHS) {
     return { depth, spots: T.rig.spots(R.camera, innerWidth, innerHeight), s: T.state() };
   }, d);
   await settle(page);
+  // where the chart is in the picture that was just drawn, not where it was a few frames ago
+  info.spots = await page.evaluate(() => { const R = window.__reef; T.rig.place(R.camera); return T.rig.spots(R.camera, innerWidth, innerHeight); });
+  await settle(page);
   const regions = [{ name: 'water', x: 0, y: 0, w: W, h: Math.round(H * 0.25) }];
   for (const [k, p] of Object.entries(info.spots)) regions.push({ name: k, x: p.x - 6, y: p.y - 6, w: 12, h: 12 });
   const m = await sample(page, `light-${d}.png`, regions);

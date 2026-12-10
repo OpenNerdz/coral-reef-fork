@@ -6,8 +6,12 @@
 // species here has a few shapes (`variants`, fewer on weaker devices) and each planted tree takes the one its
 // old shape maps to, scaled to the old shape's height. Two levels of detail per shape, from the same skeleton:
 // 0 near (every twig), 1 mid (fewer, bigger twigs over the same clumps, fewer sides).
-import { GB, V3, REG, BARK, tube, frond, spray, stalk, rosette, vine, lump, card, clump, randDir } from './jungle-geo.js';
-import { mulberry32 } from './jungle-atlas.js';
+import { GB, V3, REG, BARK, LEAF, tube, frond, leaflets, spray, stalk, rosette, vine, lump, card, clump, randDir } from './jungle-geo.js';
+import { mulberry32, MEANS } from './jungle-atlas.js';
+
+/** treeDetail (config.js): the worker sets it before building, so a weaker device builds lighter near shapes. */
+let DETAIL = 2;
+export const setDetail = (d) => { DETAIL = d; };
 
 const TAU = Math.PI * 2;
 const v3 = (x, y, z) => new V3(x, y, z);
@@ -64,17 +68,22 @@ function broadleaf(o, lod, seed) {
   const H = o.H, R = o.R, ry = o.ry, bark = o.bark ?? BARK;
   const Yc = H - ry * 0.95; // crown centre
   const Ht = Math.max(H * 0.25, Yc - ry * (o.layered ? 1.2 : 0.35)); // where the limbs leave the trunk
-  const nT = lod ? 5 : 12, sides = lod ? 5 : 8;
+  const nT = lod ? 5 : 14, sides = lod ? 5 : 9;
   const lean = o.lean ?? 0.5, la = rnd() * TAU;
   const trunk = [];
+  // the rings close together at the foot, where it swells, and the first one under the ground, so on a slope
+  // the trunk still goes into it
   for (let k = 0; k <= nT; k++) {
-    const t = k / nT, y = t * Ht;
+    const t = Math.pow(k / nT, lod ? 1.3 : 1.7), y = k ? t * Ht : -0.35;
     // (a fifth stouter than the tables say: slim boles read as poles between the crowns and the undergrowth)
-    const r = 1.2 * o.r0 * (1 - 0.35 * t) + (t < 0.12 ? (0.12 - t) * 3.6 * o.r0 : 0);
+    const r = 1.2 * o.r0 * (1 - 0.35 * t);
     const w = (o.wander ?? 0.3) * Math.sin(t * 2.4 + seed);
     trunk.push({ x: Math.cos(la) * lean * t * t + w * t, y, z: Math.sin(la) * lean * t * t, r, bend: 0.12 * t * t * (H / 14) });
   }
-  tube(gb, trunk, sides, REG.bark, 4.5, bark, { ao: footShade(3), mossSide: o.moss === false ? null : mossSide(seed, Ht), around: Math.max(1, Math.round(o.r0 * 2)) });
+  tube(gb, trunk, sides, REG.bark, 4.5, bark, {
+    ao: footShade(3), mossSide: o.moss === false ? null : mossSide(seed, Ht), around: Math.max(1, Math.round(o.r0 * 2)),
+    foot: { n: Math.round(o.buttress ? o.buttress.n : 3 + (Math.abs(seed) % 3)), amp: o.buttress ? 0.7 : 0.45, h: 0.35 + o.r0 * 0.9, phase: rnd() * TAU },
+  });
   if (o.buttress) buttresses(gb, rnd, o.buttress.n, o.buttress.h, o.buttress.reach, o.r0, bark);
   const top = trunk[nT];
   const at = (t) => trunk[Math.min(nT, Math.round(t * nT))];
@@ -183,25 +192,46 @@ function broadleaf(o, lod, seed) {
 /** Palms: a curved ringed trunk, a crown of arching fronds, dead fronds hanging under it, nuts. */
 function palm(o, lod, seed) {
   const rnd = mulberry32(seed), gb = new GB();
-  const H = o.H, nT = lod ? 4 : 12;
+  const H = o.H, nT = lod ? 4 : 14;
   const la = rnd() * TAU, lean = o.lean ?? 1.5;
   const path = [];
   for (let k = 0; k <= nT; k++) {
-    const t = k / nT, bow = lean * (t * t * (o.curve ?? 1) + t * (1 - (o.curve ?? 1)));
-    path.push({ x: Math.cos(la) * bow, y: H * t, z: Math.sin(la) * bow + 0.3 * Math.sin(t * 3) * (o.wiggle ?? 1), r: o.r0 * (1 - 0.15 * t) + (t < 0.08 ? (0.08 - t) * 2.5 * o.r0 / 0.2 : 0), bend: (o.sway ?? 1.1) * t * t });
+    const t = Math.pow(k / nT, lod ? 1.2 : 1.5), bow = lean * (t * t * (o.curve ?? 1) + t * (1 - (o.curve ?? 1)));
+    path.push({ x: Math.cos(la) * bow, y: k ? H * t : -0.25, z: Math.sin(la) * bow + 0.3 * Math.sin(t * 3) * (o.wiggle ?? 1), r: o.r0 * (1 - 0.15 * t), bend: (o.sway ?? 1.1) * t * t });
   }
-  tube(gb, path, lod ? 4 : 7, REG.palmTrunk, o.ringTile ?? 2.2, o.trunkCol ?? [1.2, 1.18, 1.12]);
+  // a palm's foot: a swollen bole, the mass of its roots just showing at the ground
+  tube(gb, path, lod ? 4 : 9, REG.palmTrunk, o.ringTile ?? 2.2, o.trunkCol ?? [1.2, 1.18, 1.12], { foot: { n: 7, amp: 0.55, h: 0.3, phase: la } });
+  if (!lod) {
+    for (let k = 0; k < 14; k++) {
+      const a = (k / 14) * TAU + rnd() * 0.4, r0 = o.r0 * 1.25, out = 0.12 + rnd() * 0.18, y0 = 0.1 + rnd() * 0.25;
+      tube(gb, [{ x: Math.cos(a) * r0 * 0.8, y: y0, z: Math.sin(a) * r0 * 0.8, r: 0.022, bend: 0 }, { x: Math.cos(a) * (r0 + out), y: -0.06, z: Math.sin(a) * (r0 + out), r: 0.016, bend: 0 }],
+        3, REG.palmTrunk, 1.0, [0.95, 0.85, 0.72]);
+    }
+  }
   const top = path[nT];
   if (o.shaft) tube(gb, [{ ...top, r: o.r0 * 1.15 }, { x: top.x, y: top.y + o.shaft, z: top.z, r: o.r0 * 0.95, bend: top.bend }], lod ? 4 : 7, REG.banana, 10, [0.72, 0.95, 0.62]);
   const o0 = v3(top.x, top.y + (o.shaft ?? 0) + 0.1, top.z);
   const n = lod ? Math.ceil(o.fronds * 0.55) : o.fronds;
+  // close to, the leaflets are real (DETAIL 2 fuller than 1); further off, the same fronds painted on cards
+  const real = !lod && DETAIL >= 1;
+  const tint = o.tint ?? T.palm, mean = MEANS.palm ?? [0.1, 0.2, 0.03];
   for (let k = 0; k < n; k++) {
     const kk = lod ? Math.round((k * o.fronds) / n) : k;
     const yaw = kk * 2.39996 + rnd() * 0.3, age = kk / o.fronds;
     const pitch = (o.pitch ?? 0.85) - age * (o.fall ?? 1.0) + rnd() * 0.15;
-    const len = o.frondLen * (0.85 + 0.3 * rnd());
-    frond(gb, o0, yaw, pitch, len, o.frondW ?? 0.95, lod ? 2 : 6, (o.droop ?? 1.2) + age * 0.8, REG.palm,
-      { fold: lod ? 0 : 0.42, flat: !!lod, bend0: o.sway ?? 1.1, bendL: 1.4, flut: 0.18, ao0: 0.55, color: o.tint ?? T.palm, twist: (rnd() - 0.5) * 0.4 });
+    const len = o.frondLen * (0.85 + 0.3 * rnd()), twist = (rnd() - 0.5) * 0.4, seed = rnd();
+    const leafAge = Math.max(0, age - 0.55) * 1.3;
+    if (real) {
+      leaflets(gb, o0, yaw, pitch, len, (o.droop ?? 1.2) + age * 0.8, {
+        pairs: Math.round((DETAIL >= 2 ? 48 : 38) * Math.min(1.2, len / 4.4)), segs: 2, leafLen: (o.frondW ?? 0.95) * 1.2,
+        leafW: (DETAIL >= 2 ? 0.027 : 0.032) * (o.frondW ?? 0.95),
+        hang: 0.55, bend0: o.sway ?? 1.1, bendL: 1.4, flut: 0.18, ao0: 0.5, twist, seed, age: leafAge,
+        color: [mean[0] * tint[0] * 1.05, mean[1] * tint[1] * 1.05, mean[2] * tint[2] * 1.05],
+      });
+    } else {
+      frond(gb, o0, yaw, pitch, len, o.frondW ?? 0.95, lod ? 2 : 6, (o.droop ?? 1.2) + age * 0.8, REG.palm,
+        { fold: 0.42, flat: false, bend0: o.sway ?? 1.1, bendL: 1.4, flut: 0.18, ao0: 0.55, color: tint, twist, seed, age: leafAge });
+    }
   }
   const dead = lod ? Math.min(2, o.dead ?? 0) : o.dead ?? 0;
   for (let k = 0; k < dead; k++) {
@@ -293,9 +323,16 @@ function banana(v, lod) {
     tube(gb, [{ x: sx, y: -0.1, z: sz, r: 0.15, bend: 0 }, { x: sx, y: h * 0.5, z: sz, r: 0.12, bend: 0.1 }, { x: sx + 0.05, y: h, z: sz, r: 0.09, bend: 0.25 }], lod ? 4 : 6, REG.banana, 10, [0.9, 1, 0.75]);
     const nl = lod ? 4 : 7;
     for (let k = 0; k < nl; k++) {
-      const yaw = k * 2.39996 + rnd(), old = k >= nl - 2;
-      frond(gb, v3(sx, h - 0.1, sz), yaw, 1.15 - rnd() * 0.45 - (old ? 0.8 : 0), 2.0 + rnd() * 0.7, 0.4, lod ? 2 : 4, 1.4 + rnd() * 0.6, REG.banana,
-        { fold: 0.12, flat: !!lod, bend0: 0.25, bendL: 0.9, flut: 0.12, ao0: 0.7, twist: (rnd() - 0.5) * 0.6, color: old ? [1.25, 1.05, 0.6] : [1, 1, 1] });
+      // the youngest stands up half rolled; the oldest hang down along the stem, yellowing and shredded
+      const yaw = k * 2.39996 + rnd(), old = k >= nl - 2, young = k === 0;
+      const pitch = 1.15 - rnd() * 0.45 - (old ? 0.8 : 0) + (young ? 0.25 : 0), len = 2.0 + rnd() * 0.7, droop = 1.4 + rnd() * 0.6 - (young ? 0.6 : 0);
+      const age = k === nl - 1 ? 0.5 + 0.4 * rnd() : old ? 0.2 + 0.25 * rnd() : 0.08 * rnd();
+      const torn = old ? 7 : k > 1 ? 2 + Math.floor(rnd() * 4) : 0;
+      frond(gb, v3(sx, h - 0.1, sz), yaw, pitch, len, 0.4, lod ? 3 : 10, droop, REG.banana, {
+        fold: young ? 0.55 : 0.16, cols: lod ? 3 : 5, bend0: 0.25, bendL: 0.9, flut: 0.12, ao0: 0.7, twist: (rnd() - 0.5) * 0.6,
+        color: old ? [1.08, 1.02, 0.85] : [1, 1, 1], kind: LEAF.single, age, seed: rnd(), nUp: 0.15,
+        wave: lod ? 0 : 0.05, waves: 6, tears: lod ? Math.min(1, torn) : torn, sag: old ? 0.6 : 0.3, slant: 0.22,
+      });
     }
   }
   return gb;
@@ -344,7 +381,7 @@ function pandanus(v, lod) {
     const nl = lod ? 9 : 22;
     for (let q = 0; q < nl; q++) {
       const yaw = q * 2.39996 + k, pitch = 1.1 - (q / nl) * 1.6;
-      frond(gb, end, yaw, pitch, 1.5 + rnd() * 0.5, 0.075, lod ? 2 : 3, 0.9 + rnd() * 0.4, REG.strap, { fold: 0.4, flat: !!lod, bend0: 0.5, bendL: 0.4, flut: 0.05, ao0: 0.65, color: q > nl - 4 ? [1.5, 1.2, 0.6] : [1, 1.02, 0.95] });
+      frond(gb, end, yaw, pitch, 1.5 + rnd() * 0.5, 0.075, lod ? 2 : 4, 0.9 + rnd() * 0.4, REG.strap, { fold: 0.4, flat: !!lod, bend0: 0.5, bendL: 0.4, flut: 0.05, ao0: 0.65, color: q > nl - 4 ? [1.25, 1.1, 0.75] : [1, 1.02, 0.95], kind: LEAF.single, age: q > nl - 4 ? 0.6 + 0.3 * rnd() : 0.1 * rnd(), seed: rnd(), nUp: 0.3 });
     }
   }
   return gb;
@@ -435,7 +472,7 @@ function merge(into, parts) {
   for (const [g, dx, dz] of parts) {
     const base = into.p.length / 3;
     for (let k = 0; k < g.p.length; k += 3) into.p.push(g.p[k] + dx, g.p[k + 1], g.p[k + 2] + dz);
-    into.n.push(...g.n); into.uv.push(...g.uv); into.c.push(...g.c); into.w.push(...g.w);
+    into.n.push(...g.n); into.uv.push(...g.uv); into.c.push(...g.c); into.w.push(...g.w); into.l.push(...g.l);
     for (const i of g.i) into.i.push(i + base);
   }
   return into;
@@ -513,21 +550,34 @@ export const JUNGLE = {
   scaevola: { variants: [1, 1, 1], build: (v, lod) => shrub(v, lod, { seed: 451, size: 1.5, regions: [REG.bushS2, REG.bushS1], tint: [1.05, 1.28, 0.78] }), pick: () => 0 },
 };
 
-/** Ground plants drawn with the jungle's material (undergrowth.js): name -> build(lod). */
+/** Ground plants drawn with the jungle's material (undergrowth.js): name -> build(lod). Two levels each. */
 export const UNDER = {
   shrub: (lod) => shrub(0, lod, { seed: 501, size: 1, regions: [REG.bushS1, REG.bushS2], tint: [0.92, 1.02, 0.9] }),
   shrubBeach: (lod) => shrub(0, lod, { seed: 511, size: 0.9, regions: [REG.bushS2, REG.bushS1], tint: [1.05, 1.22, 0.8] }),
-  swordFern: (lod) => groundFern(lod),
+  // (three on a strong device: the nearest with real pinnae, see ground-plan.js)
+  swordFern: Object.assign((lod) => groundFern(DETAIL >= 2 ? lod : lod + 1), { levels: () => (DETAIL >= 2 ? 3 : 2) }),
   taro: () => elephantEar(),
 };
 
 /** Ground fern: a shuttlecock of arching sword-fern fronds (Isla's). */
-function groundFern(lod) {
-  const rnd = mulberry32(61), gb = new GB();
+function groundFern(style) {
+  // style 0: every pinna real, for the few within arm's reach; 1 the fronds painted on folded cards; 2 fewer, flat
+  const rnd = mulberry32(61), gb = new GB(), lod = style >= 2 ? 1 : 0;
+  const real = style === 0, mean = MEANS.fernG ?? [0.05, 0.12, 0.02];
   for (let k = 0; k < 13; k++) {
     const yaw = k * 2.39996 + rnd() * 0.3, pitch = 1.15 - rnd() * 0.55, len = 0.9 + rnd() * 0.45, droop = 1.4 + rnd() * 0.5, twist = (rnd() - 0.5) * 0.7;
     if (lod && k >= 7) continue;
-    frond(gb, v3(0, 0.02, 0), yaw, pitch, len, lod ? 0.16 : 0.13, lod ? 2 : 4, droop, k % 4 === 3 ? REG.fernH : REG.fernG, { flat: true, fold: 0, twist, bend0: 0, bendL: 0.22, flut: 0.05, ao0: 0.5 });
+    const age = rnd() < 0.2 ? 0.4 + 0.4 * rnd() : 0.1 * rnd(), seed = rnd();
+    if (real) {
+      leaflets(gb, v3(0, 0.02, 0), yaw, pitch, len, droop, {
+        pairs: Math.round(24 * len), segs: 2, leafLen: 0.15, leafW: 0.013, hang: 0.18, angle: 1.2, gaps: 0.02,
+        bend0: 0, bendL: 0.22, flut: 0.05, ao0: 0.5, twist, seed, age, rachisR: 0.005, rachis: [0.1, 0.13, 0.04],
+        color: k % 4 === 3 ? [mean[0] * 1.2, mean[1] * 1.15, mean[2]] : mean,
+      });
+    } else {
+      frond(gb, v3(0, 0.02, 0), yaw, pitch, len, lod ? 0.16 : 0.13, lod ? 2 : 3, droop, k % 4 === 3 ? REG.fernH : REG.fernG,
+        { flat: !!lod, fold: 0.3, twist, bend0: 0, bendL: 0.22, flut: 0.05, ao0: 0.5, age, seed, nUp: 0.3 });
+    }
   }
   return gb;
 }
@@ -540,7 +590,8 @@ function elephantEar() {
     const tx = Math.cos(a) * out, tz = Math.sin(a) * out;
     stalk(gb, v3(0, 0, 0), v3(tx, h, tz), 0.035, [0.7, 0.8, 0.5], 0, 0.15);
     const size = 0.9 + rnd() * 0.5;
-    frond(gb, v3(tx, h + 0.05, tz), Math.atan2(tx, tz), 0.35 - rnd() * 0.3, size, size * 0.42, 2, 0.9, REG.heart, { fold: -0.15, bend0: 0.15, bendL: 0.25, flut: 0.07, ao0: 0.8 });
+    frond(gb, v3(tx, h + 0.05, tz), Math.atan2(tx, tz), 0.35 - rnd() * 0.3, size, size * 0.42, 5, 0.9, REG.heart,
+      { fold: 0.12, cols: 5, bend0: 0.15, bendL: 0.25, flut: 0.07, ao0: 0.8, kind: LEAF.single, age: k === 7 ? 0.7 : rnd() < 0.25 ? 0.35 : 0.05, seed: rnd(), wave: 0.04, waves: 4, nUp: 0.2 });
   }
   return gb;
 }

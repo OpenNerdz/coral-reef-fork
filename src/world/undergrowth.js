@@ -26,11 +26,13 @@ import { heightAt } from './isle-shape.js';
  * `cast`: their nearest level casts shadows on land.
  */
 const JUNGLE_PLANTS = { shrub: { cast: true }, shrubBeach: { cast: true }, swordFern: { cast: false }, taro: { cast: true } };
-let jkit = null, jmat = null;
+let jkit = null, jmat = null, jmatFar = null;
 const jungleReady = jungleKit().then((k) => {
   jkit = { atlas: k.atlas, shapes: {} };
   for (const s of k.under) (jkit.shapes[s.name] ??= [])[s.lod] = s;
   jmat = jungleMaterial(k.atlas, 0, { under: true });
+  // further off, the leaves' relief is finer than a pixel: the same without it
+  jmatFar = jungleMaterial(k.atlas, 0, { under: true, flat: true });
 });
 
 const SHAPES = {
@@ -108,7 +110,7 @@ export function createUndergrowth(islands = ISLANDS) {
     const shape = shapeOf(sp, lod);
     const cap = 64;
     const geometry = shape.jungle ? shapeGeometry(shape.jungle, cap, [STRIDE, ['iA', 'iB', 'iC']]) : instancedGeometry(shape.geometry, cap);
-    const mesh = new THREE.Mesh(geometry, shape.jungle ? jmat : S.mat === 'solid' ? solidMaterial() : plantMaterial(LYING.has(S.name) && TIER.landShadow > 0));
+    const mesh = new THREE.Mesh(geometry, shape.jungle ? (lod ? jmatFar : jmat) : S.mat === 'solid' ? solidMaterial() : plantMaterial(LYING.has(S.name) && TIER.landShadow > 0));
     if (shape.jungle) { mesh.receiveShadow = TIER.landShadow > 0; mesh.castShadow = TIER.landShadow > 0 && lod === 0 && JUNGLE_PLANTS[S.name].cast; }
     // what lies on the ground takes the same shade as the ground under it, or it glows in the shadows like confetti
     else if (LYING.has(S.name)) mesh.receiveShadow = TIER.landShadow > 0;

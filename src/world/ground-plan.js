@@ -35,7 +35,8 @@ export const SPECIES = [
   { name: 'tallGrass', mat: 'plant', lods: [18], range: 55, tier: 0 },
   { name: 'beachGrass', mat: 'plant', lods: [14], range: 42, tier: 1 },
   { name: 'sedge', mat: 'plant', lods: [], range: 34, tier: 1 },
-  { name: 'swordFern', mat: 'plant', lods: [16], range: 46, tier: 1 },
+  // (on a strong device the nearest ferns, within reach, have every pinna real: jungle-species.js groundFern)
+  { name: 'swordFern', mat: 'plant', lods: TIER.treeDetail >= 2 ? [2.6, 16] : [16], range: 46, tier: 1 },
   { name: 'nestFern', mat: 'plant', lods: [], range: 42, tier: 1 },
   { name: 'taro', mat: 'plant', lods: [], range: 52, tier: 0 },
   { name: 'heliconia', mat: 'plant', lods: [], range: 58, tier: 0 },
@@ -398,7 +399,9 @@ export function plantCell(cell, tier) {
       const length = r.range(2.5, 7.5), girth = r.range(0.45, 1.0) * (0.6 + length / 12);
       const yaw = r() * Math.PI * 2;
       const radius = 0.07 * length * girth;
-      emit('log', x, z, { yaw, scale: length, yScale: girth, sink: radius * 0.12, light: e.light, accent: 0.5 + 0.7 * e.forest, fade: fadeFar(r), hue: r.range(-1, 0.6), lie: [-length / 2, length / 2] });
+      // (moss in patches on most, all over a few: from where it lies, so the planting's own numbers are not disturbed)
+      const mossy = Math.abs(Math.sin(x * 12.9898 + z * 78.233) * 43758.5453) % 1;
+      emit('log', x, z, { yaw, scale: length, yScale: girth, sink: radius * 0.12, light: e.light, accent: 0.3 + 0.5 * e.forest * mossy, fade: fadeFar(r), hue: r.range(-1, 0.6), lie: [-length / 2, length / 2] });
       if (radius > 0.16) {
         const steps = Math.max(2, Math.round(length / (radius * 2.2)));
         for (let k = 0; k <= steps; k++) {

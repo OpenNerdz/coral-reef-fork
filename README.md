@@ -63,7 +63,9 @@ A push to `main` builds the site and publishes it to GitHub Pages
 | **Space** on land | Jump |
 | **F** | Climb into the boat when you are beside it, and out again |
 | **B** | Call the boat over to where you are |
-| **N** or the chart button | The chart: every island, you and the boat |
+| **N** or the chart button | The chart: every island, the deep water, you, the boat and whatever you have found |
+| **L** | Torch on and off (it comes on by itself in the dark) |
+| **T** | Moves the time of day on |
 | **M** or the speaker button | Sound on and off |
 
 On a touch screen only what you can do right now is on screen. The left thumb steers wherever it
@@ -82,6 +84,8 @@ tested on an emulated phone (`node scripts/touch.mjs`), not on a real one.
 | `touch` | Shows the touch controls on a desktop |
 | `seed=1234` | Brings back one particular archipelago (the chart shows the number of the one you are in) |
 | `weather=storm` | Holds the weather at `clear`, `breeze`, `overcast`, `rain` or `storm` instead of letting it change |
+| `time=night` | Starts at `night`, `dusk`, `dawn` or an hour such as `time=20.5` |
+| `creature=off` | Leaves the deep without its predator |
 
 ## Going ashore
 
@@ -100,6 +104,44 @@ them. It will not run up a beach; it settles in the shallows and you wade the re
 
 `node scripts/walk.mjs` checks the walking, the jetty and a boat crossing by measurement, and
 `node scripts/outer.mjs` the life round the other islands and out in the blue.
+
+## Going down
+
+The sea is deep now. The reef shelves fall away down drop-offs and walls into basins, canyons and a
+trench near 300 m, different in every archipelago, with pinnacles standing up out of the blue and a
+gully that leads down from the home reef. Reefs are built on raised rock: spurs and grooves along the
+crest, patch reefs in the lagoons, plate corals down the slope, and below about 50 m only sponges,
+fans and bare rock.
+
+Light goes the way it does in the sea. Red is gone in the first ten metres, then orange and yellow,
+the caustics and the shafts of light fade, the window of sky overhead shrinks to a glow, and below
+about 180 m it is black. A torch comes on by itself as it gets dark and gives things their colours
+back at arm's length; marine snow drifts through its beam, sparks of living light flare where you
+move, and the floor of the trench has things that glow. The sound follows: the reef's crackle falls
+behind, a low hum builds, your own breathing is the loudest thing left, and the score thins to a
+drone.
+
+There are things to find: four wrecks (a launch in the shallows by the home reef, an old wooden ship
+broken on an island's slope, a freighter upright on the platform that you can swim through, a steamer
+on the trench floor), a whale fall, hot vents, arches and coral-crowned pinnacles. Fish live on them.
+Each one is marked on the chart once you have been close enough to see it, and the chart keeps count.
+
+Below about 60 m you are not alone. Something long and pale lives down there. It shows as a row of
+lights at the edge of the torch first, circles, passes close, and sometimes commits. It backs off
+from a torch held on it and loses interest if you go up; if it takes you, you come to at the surface.
+`?creature=off` leaves it out.
+
+`node scripts/deep.mjs` checks the sea floor, the wrecks and the dive to the bottom, and
+`node scripts/abyss.mjs` the light at each depth, the torch and every phase of the creature.
+
+## Night
+
+The day turns (two minutes to the hour by day, faster at night; **T** jumps ahead, `?time=night`
+starts there). After dusk there are stars by magnitude and colour, the Milky Way, a moon with its
+phase and a path of glitter on the sea, moonlit cloud, lit windows in the villas, fireflies under the
+trees and a blue-green glow in the surf. A night dive is dark from the surface down, and the torch
+works in the shallows. `node scripts/land.mjs` checks the night, the jetty, the cliffs and that
+nothing on the ground floats.
 
 ## Weather
 
@@ -317,8 +359,13 @@ renderer. They were written for Windows. Install their browser once with
 | `node scripts/play.mjs` | Plays with real key presses: up, breach, float, dive, the reef |
 | `node scripts/perf.mjs` | Frame timing while swimming and above water |
 | `node scripts/walk.mjs` | Walks ashore, jumps, wades out, walks the jetty and takes the boat to another island, measuring each |
-| `node scripts/touch.mjs` | An emulated phone, both ways up, driven by real multi-touch: every control in every state, the layout against the notch, no scroll or zoom (`pnpm test`) |
-| `node scripts/react.mjs` | Plays fixed scenes and measures whether the fish reacted (`pnpm test`); `--shots` saves stills |
+| `node scripts/touch.mjs` | An emulated phone, both ways up, driven by real multi-touch: every control in every state, the layout against the notch, no scroll or zoom |
+| `node scripts/all.mjs` | Every suite below, five at a time, each in its own browser; a suite that fails under load is run once more alone (`pnpm test`) |
+| `node scripts/deep.mjs` | The sea floor without seams, the wrecks and features, a dive to the trench floor, nothing swum through, build and frame cost |
+| `node scripts/abyss.mjs` | Brightness and colour at each depth, the torch, every phase of the creature, an attack that ends safe at the surface |
+| `node scripts/land.mjs` | The jetty and boat, cliff rocks seated on the ground, litter that does not float, day, dusk and night |
+| `node scripts/hidden.mjs` | Hides each mesh in turn and counts the pixels that change: what is drawn without being seen |
+| `node scripts/react.mjs` | Plays fixed scenes and measures whether the fish reacted; `--shots` saves stills |
 | `node scripts/weather.mjs` | Every weather preset; three simulated hours checked for range and smoothness, storms that come and clear, thunder after lightning, wind that moves the plants, the GPU sea against the CPU one, no rain under water and no cost when fair; stills of each preset in `.world-check/weather` (`pnpm test`) |
 | `node scripts/outer.mjs` | Visits every other island's reef and the open water: counts what lives there, nothing in the air or the sand, fish that flee and settle, nothing at the home reef, the cost of streaming it in (`pnpm test`) |
 | `node scripts/audio.mjs` | Renders scripted scenes through the live sound offline (reef, deep, surface, beach to jungle, mountain, boat, a storm, thunder at three distances, rain on five surfaces, five minutes of play) and measures them: loudness, true peak, clicks, balance, the score in key and not looping, thunder timing, rain levels, the controls, cost per frame, nodes alive; then a click in the real game. WAVs and spectrograms in `.world-check/audio` (`pnpm test`) |

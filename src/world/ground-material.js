@@ -11,7 +11,10 @@ import * as THREE from 'three/webgpu';
 import {
   Fn, attribute, vec2, vec3, vec4, float, sin, cos, mix, smoothstep, normalize, varying, select, fract, abs, max, dot, length,
   positionLocal, normalLocal, positionWorld, cameraPosition, cameraViewMatrix, output, texture, uniformArray, uniform,
+  positionView, positionViewDirection, dFdx, dFdy, cross, sign, fwidth, min,
 } from 'three/tsl';
+import { LeafMaterial, leafThru, leafGloss, leafShade } from './leaf-light.js';
+import { TIER } from '../core/config.js';
 import { LAND_SHADOW } from './jungle-shadow.js';
 import { uniforms, airHaze } from '../render/optics.js';
 import { W } from './weather-uniforms.js';
@@ -112,19 +115,48 @@ export const haze = () => {
 };
 
 const plants = {};
+/**
+ * A surface's normal tilted by a height field h (metres) that changes faster than the mesh can follow: from
+ * h's screen-space slope, no tangents needed (Mikkelsen's surface-gradient bump). N must face the viewer.
+ */
+const bumped = (N, h) => {
+  const dpx = dFdx(positionView), dpy = dFdy(positionView);
+  const r1 = cross(dpy, N), r2 = cross(N, dpx);
+  const det = dot(dpx, r1);
+  return normalize(abs(det).mul(N).sub(sign(det).mul(dFdx(h).mul(r1).add(dFdy(h).mul(r2)))));
+};
+
+/** Broad leaves of the floor plants (Kit.leaf): what aCol.w says of them. */
+export const BROAD_LEAF = 5;
+
 /** lying: for leaves and fronds on the ground, which take the real shadows (undergrowth.js). */
 export function plantMaterial(lying = false) {
   if (plants[lying]) return plants[lying];
-  // (what lies on the ground is lit as the ground is, sky and all, so it sits in the same shade)
-  const m = lying ? new THREE.MeshStandardNodeMaterial({ side: THREE.DoubleSide, roughness: 0.9 }) : new THREE.MeshLambertNodeMaterial({ side: THREE.DoubleSide });
+  // (what lies on the ground is lit as the ground is, sky and all, so it sits in the same shade; what stands is
+  // lit as a leaf, leaf-light.js)
+  const m = lying ? new THREE.MeshStandardNodeMaterial({ side: THREE.DoubleSide, roughness: 0.9 }) : new LeafMaterial({ side: THREE.DoubleSide });
   m.fog = false;
   m.positionNode = placement({ solid: false });
   if (lying) m.receivedShadowPositionNode = clearOfGround();
-  m.normalNode = viewNormal;
   const pal = uniformArray(FLOWER_COLOURS, 'color');
   const accentPart = aCol.w.greaterThan(0.5).and(aCol.w.lessThan(1.5));
   const v = aExt.w;
   const leafy = v.lessThan(1.3);
+  const broad = aCol.w.greaterThan(BROAD_LEAF - 0.5);
+  // a broad leaf's lateral veins, running out from the midrib toward the tip: sunk a little into the blade,
+  // which bulges between them; faded out where they would be finer than a pixel
+  const av = abs(v);
+  const q = aExt.z.sub(av.mul(0.14)).mul(34);
+  const fq = fract(q);
+  const sharp = float(1).sub(smoothstep(0.12, 0.35, fwidth(q))).mul(select(broad, float(1), float(0)));
+  const line = float(1).sub(smoothstep(0.0, 0.12, min(fq, float(1).sub(fq)))).mul(sharp);
+  if (lying) m.normalNode = viewNormal;
+  else {
+    const facing = select(dot(viewNormal, positionViewDirection).lessThan(0), viewNormal.negate(), viewNormal);
+    const h = sin(fq.mul(Math.PI)).mul(0.0012).mul(sharp);
+    // (a weaker device leaves the veins flat: their colour is enough there)
+    m.normalNode = TIER.treeDetail >= 1 ? select(broad, bumped(facing, h), facing) : facing;
+  }
   const albedo = Fn(() => {
     const flower = pal.element(iC.y.mul(16).floor().clamp(0, 15).toInt()).mul(aCol.rgb);
     const base = aCol.rgb;
@@ -133,20 +165,32 @@ export function plantMaterial(lying = false) {
     const dried = mix(base, base.mul(vec3(1.32, 1.07, 0.52)), hue.max(0));
     const tinted = mix(dried, base.mul(vec3(0.66, 0.84, 0.9)), hue.negate().max(0));
     const c = select(accentPart, flower, tinted).mul(hash.mul(0.24).add(0.88)).toVar();
-    // a paler midrib and darker margins on leaves
-    const av = abs(v);
+    // a paler midrib and darker margins on leaves, paler veins on the broad ones
     const veined = av.lessThan(1.01);
     const midrib = smoothstep(0.14, 0.0, av).mul(0.16);
     const margin = smoothstep(0.62, 1.0, av).mul(0.1);
-    c.assign(select(veined, c.mul(float(1).add(midrib).sub(margin)), c));
+    c.assign(select(veined, c.mul(float(1).add(midrib).sub(margin).add(lying ? float(0) : line.mul(0.18))), c));
     // wet leaves are a shade darker
     return c.mul(aExt.y).mul(lying ? lyingCanopy(iC.z) : canopy(iC.z)).mul(float(1).sub(W.wet.mul(0.12)));
   })();
-  m.colorNode = albedo;
-  // sunlight through the leaves when you look toward the sun
-  const view = normalize(positionWorld.sub(cameraPosition));
-  const through = max(dot(view, uniforms.sunDir), 0).pow(4);
-  m.emissiveNode = select(leafy, albedo.mul(uniforms.sunLight).mul(through.mul(0.1).add(0.012)).mul(iC.z.mul(0.8).add(0.2)), vec3(0)).add(nightEye(albedo));
+  if (lying) {
+    m.colorNode = albedo;
+    // sunlight through the leaves when you look toward the sun
+    const view = normalize(positionWorld.sub(cameraPosition));
+    const through = max(dot(view, uniforms.sunDir), 0).pow(4);
+    m.emissiveNode = select(leafy, albedo.mul(uniforms.sunLight).mul(through.mul(0.1).add(0.012)).mul(iC.z.mul(0.8).add(0.2)), vec3(0)).add(nightEye(albedo));
+  } else {
+    m.colorNode = Fn(() => {
+      // the canopy's own shade is in the albedo already (canopy(), above), so the light model's is 1
+      leafShade.assign(1);
+      // (the veins and the midrib hold back the light coming through: dark lines on a glowing leaf)
+      const held = float(1).sub(line.mul(0.45)).sub(smoothstep(0.14, 0.0, av).mul(0.5));
+      leafThru.assign(select(leafy, select(broad, held.mul(0.8), float(0.5)).mul(iC.z.mul(0.6).add(0.4)), float(0)));
+      leafGloss.assign(select(leafy, select(broad, float(0.5), float(0.15)).add(W.wet.mul(0.45)).min(1), float(0.05)));
+      return albedo;
+    })();
+    m.emissiveNode = nightEye(albedo);
+  }
   m.outputNode = haze();
   plants[lying] = m;
   return m;
@@ -160,29 +204,50 @@ export function solidMaterial() {
   m.fog = false;
   m.positionNode = placement({ solid: true });
   m.receivedShadowPositionNode = clearOfGround();
-  m.normalNode = viewNormal;
   const detail = detailTexture();
   const wp = positionWorld;
+  const tag = aCol.w;
+  const woody = tag.greaterThan(2.5);
+  const along = wp.x.mul(yawC).add(wp.z.mul(yawS));
+  const around = wp.z.mul(yawC).sub(wp.x.mul(yawS)).add(wp.y);
+  const ridgesAt = () => texture(detail, vec2(along.mul(0.22), around.mul(3.1))).r;
+  const cracksAt = () => texture(detail, vec2(along.mul(0.6), around.mul(7.0))).a;
+  const blotchAt = () => texture(detail, wp.xz.mul(0.37).add(wp.y.mul(0.2))).b;
+  const mossy = tag.greaterThan(1.5).and(tag.lessThan(3.5));
+  // (on wood in patches with ragged edges, where the cushions thin out; on stone over the top as before)
+  const coverAt = (blotch, fuzz) => select(woody,
+    smoothstep(0.4, 0.85, worldNormal.y.mul(0.45).add(blotch.sub(0.5).mul(2.6)).add(iC.y.mul(0.3)).add(fuzz.sub(0.5).mul(0.6))).mul(iC.y.max(0).mul(1.6).min(1)),
+    smoothstep(0.3, 0.7, worldNormal.y.mul(0.8).add(blotch.sub(0.5).mul(1.4)).add(iC.y.mul(0.35))).mul(iC.y.max(0).mul(1.4).min(1)));
+  const fuzzAt = () => texture(detail, wp.xz.mul(9.0).add(wp.y.mul(7.0))).a;
+  // bark in relief: its furrows and cracks sunk in, moss standing proud of it in soft cushions
+  if (TIER.treeDetail >= 1) m.normalNode = Fn(() => {
+    const ridges = ridgesAt(), cracks = cracksAt();
+    const fuzz = fuzzAt();
+    const moss = select(mossy, coverAt(blotchAt(), fuzz), float(0));
+    const h = select(woody, smoothstep(0.15, 0.85, ridges).mul(0.0025).add(cracks.mul(0.0012)), float(0)).mul(float(1).sub(moss))
+      .add(moss.mul(0.012).add(fuzz.mul(0.003).mul(moss)));
+    return bumped(viewNormal, h);
+  })();
+  else m.normalNode = viewNormal;
   m.colorNode = Fn(() => {
     const grain = texture(detail, wp.xz.mul(1.9).add(wp.y.mul(1.3))).a;
     const fine = texture(detail, vec2(wp.x.add(wp.z), wp.y).mul(4.1)).a;
-    const blotch = texture(detail, wp.xz.mul(0.37).add(wp.y.mul(0.2))).b;
+    const blotch = blotchAt();
     // hue: > 0 pales and warms (coral limestone, weathered wood), < 0 darkens
     const tint = mix(vec3(1), vec3(1.55, 1.5, 1.36), iC.x.max(0)).mul(float(1).add(iC.x.min(0).mul(0.35)));
     const c = aCol.rgb.mul(grain.mul(0.3).add(fine.mul(0.16)).add(0.77)).mul(tint).mul(hash.mul(0.16).add(0.92)).toVar();
     // bark and weathered wood: ridges and cracks running along the trunk (logs lie along their local x)
-    const tag = aCol.w;
-    const woody = tag.greaterThan(2.5);
-    const along = wp.x.mul(yawC).add(wp.z.mul(yawS));
-    const around = wp.z.mul(yawC).sub(wp.x.mul(yawS)).add(wp.y);
-    const ridges = texture(detail, vec2(along.mul(0.22), around.mul(3.1))).r;
-    const cracks = texture(detail, vec2(along.mul(0.6), around.mul(7.0))).a;
+    const ridges = ridgesAt(), cracks = cracksAt();
     c.assign(select(woody, c.mul(smoothstep(0.15, 0.85, ridges).mul(0.45).add(0.62)).mul(cracks.mul(0.35).add(0.8)), c));
-    // moss on what faces up (stone and bark only), in patches, as much as the instance asks for
-    const mossy = tag.greaterThan(1.5).and(tag.lessThan(3.5));
-    const cover = smoothstep(0.3, 0.7, worldNormal.y.mul(0.8).add(blotch.sub(0.5).mul(1.4)).add(iC.y.mul(0.35))).mul(iC.y.max(0).mul(1.4).min(1));
-    const moss = mix(vec3(0.045, 0.075, 0.02), vec3(0.11, 0.155, 0.035), grain.mul(fine));
-    c.assign(select(mossy, mix(c, moss, cover), c));
+    // moss on what faces up (stone and bark only), in patches, as much as the instance asks for: deep in the
+    // cushions, bright yellow-green at their tips, lichen grey-green at the thin edges
+    const fuzz = fuzzAt();
+    const cover = coverAt(blotch, fuzz);
+    const cushions = texture(detail, wp.xz.mul(2.3).add(wp.y.mul(1.7))).b;
+    const moss = mix(vec3(0.04, 0.07, 0.012), vec3(0.2, 0.28, 0.05), smoothstep(0.2, 0.8, fuzz).mul(0.7).add(grain.mul(0.3)).mul(cover.mul(0.5).add(0.5)))
+      .mul(cushions.mul(0.6).add(0.65));
+    const edge = smoothstep(0.0, 0.35, cover).mul(smoothstep(0.7, 0.3, cover));
+    c.assign(select(mossy, mix(mix(c, vec3(0.16, 0.17, 0.12), edge.mul(0.35)), moss, smoothstep(0.15, 0.6, cover)), c));
     // stone and wood darken when wet
     return c.mul(aExt.y).mul(lyingCanopy(iC.z)).mul(float(1).sub(W.wet.mul(0.34)));
   })();

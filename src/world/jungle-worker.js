@@ -1,6 +1,6 @@
 // Paints the jungle's atlas and builds every tree and big plant shape off the main thread (jungle.js).
-import { paintAtlas } from './jungle-atlas.js';
-import { JUNGLE, UNDER } from './jungle-species.js';
+import { paintAtlas, deriveNormals } from './jungle-atlas.js';
+import { JUNGLE, UNDER, setDetail } from './jungle-species.js';
 import { shapeList, makeShape } from './trees-species.js';
 
 /** Everything the page needs, as transferable arrays. */
@@ -32,7 +32,10 @@ export async function buildJungle({ atlasSize, detail, barkUrl }) {
   const blob = await (await fetch(barkUrl)).blob();
   const bark = await createImageBitmap(blob);
   const levels = paintAtlas(bark, atlasSize);
+  // the leaves' and bark's relief, for the near trees (a weaker device goes without: detail 0)
+  const normals = detail >= 1 ? deriveNormals(levels, atlasSize) : null;
   const tAtlas = performance.now();
+  setDetail(detail);
   const metas = {};
   for (const e of shapeList()) (metas[e.species] ??= [])[e.variant] = makeShape(e).meta;
   const shapes = [];
@@ -43,13 +46,13 @@ export async function buildJungle({ atlasSize, detail, barkUrl }) {
     }
   }
   const under = [];
-  for (const [name, f] of Object.entries(UNDER)) for (let lod = 0; lod < 2; lod++) under.push(fit({ name, lod, ...f(lod).build() }, FIT[name]));
-  return { levels, shapes, under, ms: { atlas: tAtlas - t0, shapes: performance.now() - tAtlas } };
+  for (const [name, f] of Object.entries(UNDER)) for (let lod = 0; lod < (f.levels?.() ?? 2); lod++) under.push(fit({ name, lod, ...f(lod).build() }, FIT[name]));
+  return { levels, normals, shapes, under, ms: { atlas: tAtlas - t0, shapes: performance.now() - tAtlas } };
 }
 
 export function transfers(out) {
-  const list = out.levels.map((l) => l.data.buffer);
-  for (const s of [...out.shapes, ...out.under]) list.push(s.position.buffer, s.normal.buffer, s.uv.buffer, s.col.buffer, s.wind.buffer, s.index.buffer);
+  const list = [...out.levels, ...(out.normals ?? [])].map((l) => l.data.buffer);
+  for (const s of [...out.shapes, ...out.under]) list.push(s.position.buffer, s.normal.buffer, s.uv.buffer, s.col.buffer, s.wind.buffer, s.leaf.buffer, s.index.buffer);
   return list;
 }
 

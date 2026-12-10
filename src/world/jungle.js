@@ -45,15 +45,21 @@ export function jungleKit() {
     worker.postMessage(args);
   }).then((kit) => {
     const size = kit.levels[0].width;
-    const atlas = new THREE.DataTexture(kit.levels[0].data, size, size, THREE.RGBAFormat, THREE.UnsignedByteType);
-    atlas.mipmaps = kit.levels;
-    atlas.generateMipmaps = false;
-    atlas.magFilter = THREE.LinearFilter;
-    atlas.minFilter = THREE.LinearMipmapLinearFilter;
-    atlas.anisotropy = DETAIL >= 2 ? 4 : 2;
-    atlas.colorSpace = THREE.SRGBColorSpace;
-    atlas.flipY = false;
-    atlas.needsUpdate = true;
+    const upload = (levels, colorSpace) => {
+      const t = new THREE.DataTexture(levels[0].data, size, size, THREE.RGBAFormat, THREE.UnsignedByteType);
+      t.mipmaps = levels;
+      t.generateMipmaps = false;
+      t.magFilter = THREE.LinearFilter;
+      t.minFilter = THREE.LinearMipmapLinearFilter;
+      t.anisotropy = DETAIL >= 2 ? 4 : 2;
+      t.colorSpace = colorSpace;
+      t.flipY = false;
+      t.needsUpdate = true;
+      return t;
+    };
+    // the painting, and the relief of what is painted (jungle-atlas.js deriveNormals)
+    const atlas = upload(kit.levels, THREE.SRGBColorSpace);
+    if (kit.normals) atlas.userData.normals = upload(kit.normals, THREE.NoColorSpace);
     return { ...kit, atlas };
   });
   return kitPromise;
@@ -64,9 +70,10 @@ export function shapeGeometry(s, cap = 0, layout = null) {
   const g = cap ? new THREE.InstancedBufferGeometry() : new THREE.BufferGeometry();
   const attrs = s.attrs ?? (s.attrs = {
     position: new THREE.BufferAttribute(s.position, 3), normal: new THREE.BufferAttribute(s.normal, 3), uv: new THREE.BufferAttribute(s.uv, 2),
-    aCol: new THREE.BufferAttribute(s.col, 4), aWind: new THREE.BufferAttribute(s.wind, 4), index: new THREE.BufferAttribute(s.index, 1),
+    aCol: new THREE.BufferAttribute(s.col, 4), aWind: new THREE.BufferAttribute(s.wind, 4), aLeaf: new THREE.BufferAttribute(s.leaf, 4),
+    index: new THREE.BufferAttribute(s.index, 1),
   });
-  for (const k of ['position', 'normal', 'uv', 'aCol', 'aWind']) g.setAttribute(k, attrs[k]);
+  for (const k of ['position', 'normal', 'uv', 'aCol', 'aWind', 'aLeaf']) g.setAttribute(k, attrs[k]);
   g.setIndex(attrs.index);
   if (cap) {
     const [stride, names] = layout;
@@ -514,6 +521,18 @@ export function createForest(islands, { home } = {}) {
       const out = { frames, avgMs: frames ? cpu / frames : 0, maxMs: cpuMax, rebuilds, rebuildMs: rebuilds ? rebuildMs / rebuilds : 0 };
       cpu = 0; frames = 0; rebuilds = 0; rebuildMs = 0; cpuMax = 0;
       return out;
+    },
+    /** For tools: the nearest tree of a species to (x, z), as { x, y, z, yaw, w, h (scales), height (m) }. */
+    nearestTree(name, x, z) {
+      let best = -1, bd = Infinity;
+      for (let i = 0; i < total; i++) {
+        if (!ready || kinds[TK[i]].name !== name) continue;
+        const d = (T[i * 8] - x) ** 2 + (T[i * 8 + 2] - z) ** 2;
+        if (d < bd) { bd = d; best = i; }
+      }
+      if (best < 0) return null;
+      const o = best * 8;
+      return { x: INST[o], y: INST[o + 1], z: INST[o + 2], yaw: INST[o + 3], w: INST[o + 4], h: INST[o + 5], height: INST[o + 5] * kinds[TK[best]].H };
     },
     /** For tools: the jungle's own parts. */
     get kinds() { return kinds; },
