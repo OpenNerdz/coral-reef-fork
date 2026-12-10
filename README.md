@@ -87,6 +87,31 @@ tested on an emulated phone (`node scripts/touch.mjs`), not on a real one.
 | `time=night` | Starts at `night`, `dusk`, `dawn` or an hour such as `time=20.5` |
 | `creature=off` | Leaves the deep without its predator |
 
+## Two ways to play
+
+The title screen sits over the living world, the camera drifting above the home lagoon, and offers two
+modes. `?mode=explore` or `?mode=survive` goes straight in.
+
+**Explore** is the reef as it always was: no clock and no danger.
+
+**Survive** puts you on the home beach beside a dead radio. Its five parts went down in salvage cases
+(yellow, with a flashing strobe) at the wrecks and in the deep; bring them back to the mast, send the
+signal and last until first light.
+
+- **Air.** A tank lasts 75 seconds; it refills at the surface. Out of air, you drown.
+- **Pressure.** Bare skin is good to 35 m. Past your limit the deep hurts, more the further you go.
+- **Food.** Coconuts on the beaches and clams in the shallows, picked up by walking or swimming over
+  them; **R** (or a tap on the tins) eats one. Rest mends you only while you are fed.
+- **Gear.** Other cases hold bigger tanks (up to nine minutes), suits rated to 70, 230 and 340 m, and
+  fins. Each lies somewhere you can already reach, so every find opens the next, deeper one.
+- **Notes.** Bottles on the tide line and charts in the cases on other islands ring a part on the chart.
+- **The deep** still has something in it, and now it does harm.
+
+Which case holds what, and where every coconut, clam, bottle and case lies, comes from the archipelago's
+seed: a new set of islands is a different route. The run is saved as you go and offered again on the
+title screen; dying ends it. `node scripts/survival.mjs` plays the whole thing by script and checks, for
+several seeds, that the radio can actually be mended with gear found on the way.
+
 ## Going ashore
 
 Swim at any beach and, where the water is too shallow to float in, you stand up and walk: up the sand,
@@ -374,6 +399,7 @@ renderer. They were written for Windows. Install their browser once with
 | `node scripts/deep.mjs` | The sea floor without seams, the wrecks and features, a dive to the trench floor, nothing swum through, build and frame cost |
 | `node scripts/abyss.mjs` | Brightness and colour at each depth, the torch, every phase of the creature, an attack that ends safe at the surface |
 | `node scripts/land.mjs` | The jetty and boat, cliff rocks seated on the ground, litter that does not float, day, dusk and night |
+| `node scripts/survival.mjs` | The title screen and a survival run: air, pressure, food, cases, saving, rescue and death, and that every seed tried can be won |
 | `node scripts/governor.mjs` | The frame-rate governor on made-up slow and fast machines (it settles, does not hunt, gives back), then on the real page |
 | `node scripts/hidden.mjs` | Hides each mesh in turn and counts the pixels that change: what is drawn without being seen |
 | `node scripts/react.mjs` | Plays fixed scenes and measures whether the fish reacted; `--shots` saves stills |

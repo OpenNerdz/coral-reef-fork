@@ -14,6 +14,7 @@ import { noise3 } from '../core/noise.js';
 import { spoke, seaCliff, heightAt, coastline } from './isle-shape.js';
 import { bedWarp, bedAt, hashf, faceMaterial } from './cliffs.js';
 import { TIER } from '../core/config.js';
+import { caveSpoke } from './caves-plan.js';
 
 const ALONG = 0.27; // metres between spokes along the coast (fine)
 const ROW = 0.27; // between rows (fine), in σ = y + LEAN k: height up the face, distance across its shelves
@@ -50,6 +51,9 @@ function profileOf(a, isle) {
   for (let k = foot; k <= top + 1e-6; k += 0.25) { ks.push(k); ys.push(H(k)); }
   ks.push(top + 0.6); ys.push(H(top + 0.6) + 0.04); // over the brink
   ks.push(top + 1.6); ys.push(H(top + 1.6) - 0.45); // and under the ground
+  // (across a sea cave the cave's own rock stands in front of the cliff: this one keeps under the ground)
+  const sunk = caveSpoke(isle, a);
+  if (sunk) for (let i = 0; i < ys.length; i++) ys[i] -= 1.5;
   const n = ks.length, ss = new Float32Array(n);
   for (let i = 0; i < n; i++) ss[i] = Math.max(i ? ss[i - 1] + 1e-3 : -1e9, ys[i] + LEAN * ks[i]);
   const hf = H(top) - H(foot);
@@ -64,7 +68,7 @@ function profileOf(a, isle) {
     ca: Math.cos(a), sa: Math.sin(a), edge, w, ox, oz, ks, ys, ss, n,
     sS: ss[0], sF: ss[1], sT: ss[n - 3], sE: ss[n - 1], yTop: H(top),
     // how much of a cliff this is: none where the face is low or the coast is not cliff
-    L: smooth(3.5, 8, hf) * smooth(0.08, 0.25, seaCliff(a, isle)),
+    L: sunk ? 0 : smooth(3.5, 8, hf) * smooth(0.08, 0.25, seaCliff(a, isle)),
   };
 }
 

@@ -6,6 +6,8 @@
 //   at the surface  water lapping close round you, the slop of a wavelet, the low swell
 //   the shore     breakers on the nearest beach: a build, the crash, the fizz of foam, scaled by the sea state,
 //                 dulled and lowered with distance, from the beach's side
+//   fresh water   a stream's babble over stones, heard through the trees before it is seen; a fall's roar up
+//                 close, and from far off its low rumble
 //   the woods     cicadas that swell and fade in their own time, a cricket, birds of the island's kind (each
 //                 bird in a visit has its own song, sings in bouts, and is answered), tree frogs after rain
 //   the boat      a single-cylinder diesel that climbs and labours with the throttle, the bow wash, slaps on
@@ -58,6 +60,33 @@ export function createAmbience(g, mix, B, W, { r, tier = 2 }) {
   const fizzHP = g.filter('highpass', 3800, 0.6, g.gain(0.55, fizzEnv));
   send(surf.level, 0.35);
   let waveAt = 1, surfOn = false;
+
+  // ============================================================================== fresh water
+  // a stream: the babble of bubbles over stones in two registers, over the soft hiss of the run; brighter
+  // where it runs white
+  const brookPan = g.panner(0, air);
+  const brook = g.bed(brookPan, (lv, t) => [
+    g.loop(B.babble, babbleBP, t, r, 1), g.loop(B.babble, babbleHiBP, t, r, 1.31), g.loop(B.pink, runBP, t, r, 1.06), ...g.lfo(0.23, 0.18, brookAM.gain, t),
+  ], { idle: 4 });
+  const brookAM = g.gain(0.82, brook.level);
+  const babbleBP = g.filter('bandpass', 1300, 0.55, brookAM);
+  const babbleHiBP = g.filter('bandpass', 2900, 0.8, g.gain(0.45, brookAM));
+  const runGain = g.gain(0.3, brookAM);
+  const runBP = g.filter('bandpass', 1000, 0.45, runGain);
+  send(brook.level, 0.18);
+  // a fall: up close a roar right through the range, the crash and hiss of its foot on top; far off only its
+  // low thunder carries, and the valley rings with it
+  const fallPan = g.panner(0, air);
+  const fall = g.bed(fallPan, (lv, t) => [
+    g.loop(B.brown, fallLow, t, r, 1.03), g.loop(B.pink, fallMid, t, r, 0.96), g.loop(B.white, fallTop, t, r, 1), ...g.lfo(0.13, 0.1, fallAM.gain, t), ...g.lfo(0.41, 0.06, fallAM.gain, t),
+  ], { idle: 6 });
+  const fallAM = g.gain(0.85, fall.level);
+  const fallLow = g.filter('lowpass', 380, 0.5, g.gain(1.1, fallAM));
+  const fallMidGain = g.gain(0.7, fallAM);
+  const fallMid = g.filter('lowpass', 1800, 0.5, fallMidGain);
+  const fallTopGain = g.gain(0, fallAM);
+  const fallTop = g.filter('bandpass', 3800, 0.45, fallTopGain);
+  send(fall.level, 0.4);
 
   // ============================================================================== the woods
   // cicadas: bandpassed noise pulsed by a fast oscillator, each voice swelling on its own
@@ -279,6 +308,20 @@ export function createAmbience(g, mix, B, W, { r, tier = 2 }) {
       g.ease(roarLP.frequency, 260 + 1500 * smoothstep(250, 5, d), t, 0.6);
       g.ease(hissBP.frequency, 700 + 1100 * smoothstep(200, 5, d), t, 0.6);
       g.ease(surfPan.pan, clamp(s.shorePan ?? 0, -1, 1) * 0.8 * smoothstep(3, 30, d), t, 0.4);
+      // fresh water: the stream heard before it is seen, the fall a roar near and a rumble far (under the sea
+      // surface neither is heard much)
+      const dry = 1 - 0.85 * u, sd = Math.max(0, s.streamDist ?? 1e4), fd = Math.max(0, s.fallDist ?? 1e4), wh = clamp(s.streamWhite ?? 0);
+      const bl = clamp(s.stream ?? 0) * dry;
+      brook.set(t, bl > 0.004 ? bl * 0.2 : 0, 0.4);
+      g.ease(babbleBP.frequency, 1150 + 500 * wh - 400 * smoothstep(8, 60, sd), t, 0.5);
+      g.ease(runGain.gain, 0.2 + 0.5 * wh, t, 0.5);
+      g.ease(brookPan.pan, clamp(s.streamPan ?? 0, -1, 1) * 0.75 * smoothstep(1, 10, sd), t, 0.3);
+      const fl = clamp(s.fall ?? 0) * dry * (1 - 0.25 * clamp(s.woods ?? 0));
+      fall.set(t, fl > 0.004 ? fl * 0.55 : 0, 0.6);
+      g.ease(fallMid.frequency, 420 + 2600 * smoothstep(260, 15, fd), t, 0.6);
+      g.ease(fallMidGain.gain, 0.25 + 0.5 * smoothstep(200, 20, fd), t, 0.6);
+      g.ease(fallTopGain.gain, 0.45 * smoothstep(70, 8, fd), t, 0.6);
+      g.ease(fallPan.pan, clamp(s.fallPan ?? 0, -1, 1) * 0.8 * smoothstep(4, 30, fd), t, 0.4);
       // the woods: insects only out of the rain and below the heights; fewer on a sandbank
       const kind = s.kind ?? null;
       const woods = clamp(s.woods ?? 0), land = clamp(s.land ?? 0) * a;

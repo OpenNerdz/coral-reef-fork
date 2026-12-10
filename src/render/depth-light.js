@@ -16,6 +16,7 @@
 import * as THREE from 'three/webgpu';
 import { Fn, If, uniform, float, vec3, exp, max, smoothstep, dot, mix, clamp } from 'three/tsl';
 import { WS } from '../world/weather-uniforms.js';
+import { CAVE, caveLight, caveLightAt } from './cave-light.js';
 
 /** Depth (m) where the extra loss begins, and how softly it starts. */
 const D0 = 22, SOFT = 12;
@@ -74,7 +75,11 @@ export const torchRay = (p) => {
   const l = v.div(r);
   const c = dot(l, D.torchDir);
   // a hot centre, a defined edge some 25 degrees out, and a dim spill beyond it, as a real dive torch throws it
-  const cone = smoothstep(0.93, 0.99, c).mul(0.5).add(smoothstep(0.87, 0.915, c).mul(0.42)).add(smoothstep(0.5, 0.88, c).mul(0.08));
+  const wet = smoothstep(0.93, 0.99, c).mul(0.5).add(smoothstep(0.87, 0.915, c).mul(0.42)).add(smoothstep(0.5, 0.88, c).mul(0.08));
+  // (out of the water, in a cave, a hand torch with no rings in its beam: the edge falls away softly, there being
+  // no water to show it)
+  const dry = smoothstep(0.78, 0.985, c).mul(0.82).add(smoothstep(0.4, 0.86, c).mul(0.18));
+  const cone = mix(wet, dry, smoothstep(0.3, 0.0, D.depth));
   // the square of the distance, with a soft knee close in (a lit patch a metre away is bright, not burnt out)
   const f0 = float(TORCH_POWER).div(r2.add(3));
   const fall = f0.div(f0.div(4).add(1));
@@ -96,6 +101,8 @@ export const deepLit = ({ rgb, glow, albedo, p, n, rough, facing }) => {
   const out = vec3(rgb).toVar();
   // (in the upper water there is nothing to take away)
   If(p.y.lessThan(-D0), () => { out.assign(rgb.sub(glow).mul(deepLight(p.y.negate())).add(glow)); });
+  // (and in a cave, the daylight that does not get in: cave-light.js)
+  If(CAVE.on.greaterThan(0.5), () => { out.assign(out.sub(glow).mul(caveLight(p)).add(glow)); });
   If(D.torch.greaterThan(0.002), () => {
     const t = torchRay(p);
     const ndl = mix(float(1), max(dot(n, t.l.negate()), 0), facing);
@@ -128,6 +135,8 @@ export const DEEP = {
   /** A creature (or anything) shaking the torch: 0..1. */
   flicker: 0,
   layer: 0,
+  /** The share of the daylight that gets into a cave where the eye is (1 out in the open: cave-light.js). */
+  cave: 1,
 };
 
 const ON_BELOW = 0.2, OFF_ABOVE = 0.3; // daylight level at which the torch comes on and goes off again
@@ -141,7 +150,7 @@ if (typeof addEventListener === 'function') {
   addEventListener('keydown', (e) => {
     // (L for the lamp: T is the time of day's time-lapse)
     if (e.code !== 'KeyL' || e.repeat || e.ctrlKey || e.metaKey || e.altKey) return;
-    if (DEEP.depth < 0.5) return;
+    if (DEEP.depth < 0.5 && DEEP.cave > 0.6) return;
     DEEP.manual = !DEEP.torchOn;
   });
 }
@@ -163,7 +172,8 @@ export function updateDepthLight(dt, time, camera, surfaceY = 0) {
   // the torch: on in the dark, off in the light, with room between so it never chatters
   const auto = depth > 1 && (autoWas ? DEEP.level < OFF_ABOVE : DEEP.level < ON_BELOW);
   if (auto !== autoWas) { autoWas = auto; DEEP.manual = null; }
-  if (depth < 0.5) DEEP.manual = null;
+  DEEP.cave = caveLightAt(camera.position.x, camera.position.y, camera.position.z);
+  if (depth < 0.5 && DEEP.cave > 0.6) DEEP.manual = null;
   const want = DEEP.manual ?? auto;
   if (want !== DEEP.torchOn) {
     DEEP.torchOn = want;
@@ -194,7 +204,8 @@ export function updateDepthLight(dt, time, camera, surfaceY = 0) {
 
   // the eye: wide open in the dark, slowly; back to daylight faster
   // (the weather's own dimming is the post's to open up for: this is the depth's share)
-  const target = Math.max(1, Math.min(2.5, Math.pow(1 / Math.max(lum(DEEP.light), 1e-4), 0.4)) * (DEEP.torchOn ? 0.75 : 1));
+  // (and in a cave, less: the dark there is near, and there is daylight to be seen out of the mouth)
+  const target = Math.max(1, Math.min(2.5, Math.pow(1 / Math.max(lum(DEEP.light), 1e-4), 0.4)) * (DEEP.torchOn ? 0.75 : 1) * (1 + 0.6 * (1 - DEEP.cave)));
   const rate = target > DEEP.gain ? 1 / 3.2 : 1 / 1.4;
   if (settle || dt <= 0) { DEEP.gain = target; settle = false; } else DEEP.gain += (target - DEEP.gain) * (1 - Math.exp(-dt * rate));
   D.adapt.value = DEEP.gain;

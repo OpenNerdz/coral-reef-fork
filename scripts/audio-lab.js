@@ -10,6 +10,7 @@ import { ISLANDS, DEEPS, floorAt, islandAt } from '/src/world/archipelago.js';
 import { coastline } from '/src/world/isle-shape.js';
 import { HOME } from '/src/world/layout.js';
 import { waveHeight } from '/src/world/waves.js';
+import { STREAMS } from '/src/world/streams-plan.js';
 import * as M from '/scripts/audio-measure.js';
 
 const RATE = 48000;
@@ -322,7 +323,39 @@ const SCENES = {
       if (at(41)) { D.emit('respawn', {}); D.emit('wake', {}); }
     },
   },
+  waterfall: {
+    seconds: 60, note: 'the tallest fall: from 260 m off, along its stream and up the valley to the edge of its pool',
+    marks: [{ t: 0, label: 'far' }, { t: 12, label: 'stream' }, { t: 50, label: 'pool' }],
+    step(w, t) {
+      const { far, path, pool } = FALL;
+      // 0-10 s standing far off; 10-50 s along the stream's bank to the pool; then at its edge, looking at the fall
+      const k = Math.max(0, Math.min(1, (t - 10) / 40)), i = Math.min(path.length - 1, Math.floor(k * (path.length - 1)));
+      const p = t < 10 ? far : t < 50 ? path[i] : pool;
+      w.at(p.x, p.z, 'land', yawToward(p.x, p.z, FALL.x, FALL.z), t < 10 || t >= 50 ? 0 : 1.3);
+    },
+  },
 };
+/** The tallest fall, a place 260 m from it on land, and a walk up its stream's bank to its pool. */
+const FALL = (() => {
+  let best = null;
+  for (const s of STREAMS) for (const f of s.falls) if (!best || f.h > best.f.h) best = { s, f };
+  if (!best) return { x: 0, z: 0, far: { x: 0, z: 0 }, path: [{ x: 0, z: 0 }], pool: { x: 0, z: 0 } };
+  const { s, f } = best, P = s.points, pool = s.pools.find((q) => Math.hypot(q.x - f.foot.x, q.z - f.foot.z) < q.r + 3) ?? { ...f.foot, r: 4 };
+  // (the highest ground 260 m off: inland, out of the surf's hearing)
+  let far = null, top = 2;
+  for (let k = 0; k < 36; k++) {
+    const a = (k / 36) * Math.PI * 2, x = f.foot.x + Math.cos(a) * 260, z = f.foot.z + Math.sin(a) * 260;
+    if (floorAt(x, z) > top) { far = { x, z }; top = floorAt(x, z); }
+  }
+  // the bank: 6 m to the side of the stream, from 160 m below the pool up to it
+  const below = P.filter((p) => Math.hypot(p.x - pool.x, p.z - pool.z) < 160 && Math.hypot(p.x - pool.x, p.z - pool.z) > pool.r + 2 && p.y < pool.y);
+  const path = below.reverse().map((p, i, a) => {
+    const n = a[Math.min(a.length - 1, i + 1)], dx = n.x - p.x, dz = n.z - p.z, l = Math.hypot(dx, dz) || 1;
+    return { x: p.x - (dz / l) * (p.w / 2 + 5), z: p.z + (dx / l) * (p.w / 2 + 5) };
+  });
+  const ax = pool.x - f.x, az = pool.z - f.z, al = Math.hypot(ax, az) || 1;
+  return { x: f.x, z: f.z, far: far ?? { x: f.foot.x + 260, z: f.foot.z }, path: path.length ? path : [{ x: pool.x, z: pool.z }], pool: { x: pool.x + (ax / al) * (pool.r + 2), z: pool.z + (az / al) * (pool.r + 2) } };
+})();
 /** Hanging `depth` m down over the deepest water there is, turning slowly. */
 function abyssAt(w, t, depth) {
   let best = DEEPS[0], f = 0;
@@ -453,6 +486,7 @@ function measure(R) {
   out.wav = M.wav(mix[0], mix[1]);
   if (S.strikes) out.thunder = thunderTimes(R, S.strikes);
   if (R.name === 'controls') out.controls = controlLevels(R);
+  if (R.name === 'waterfall') out.water = { far: M.loudnessBetween(R.world, 2, 10), bank: M.loudnessBetween(R.world, 14, 24), pool: M.loudnessBetween(R.world, 51, 60) };
   if (R.name === 'boat') out.boat = { idle: M.loudnessBetween(R.world, 0.5, 3), full: M.loudnessBetween(R.world, 22, 36), coast: M.loudnessBetween(R.world, 48, 55) };
   if (R.name === 'storm' || R.name === 'session') out.segments = segments(R);
   if (S.rain) out.rainLevel = M.loudnessBetween(R.world, 4, 14);

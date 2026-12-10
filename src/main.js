@@ -1,4 +1,5 @@
 import * as THREE from 'three/webgpu';
+import './world/landforms.js'; // first of the world: the ground is whole before anything asks its height
 import { FLAGS, QUALITY, pickQuality } from './core/config.js';
 import { createRenderer, pixelRatioFor } from './core/renderer.js';
 import { createGovernor } from './core/governor.js';
@@ -22,6 +23,7 @@ import { createSenses } from './life/senses.js';
 import { createMarineSnow, createParticlePool } from './fx/particles.js';
 import { createDeep } from './fx/deep.js';
 import { createIsland } from './world/island.js';
+import { createStreams } from './world/streams.js';
 import { waveHeight } from './world/waves.js';
 import { CAMERAS } from './world/cameras.js';
 import { HOME } from './world/layout.js';
@@ -32,6 +34,12 @@ import { createLiveAudio } from './audio/live.js';
 import { createHud } from './ui/hud.js';
 import { createSeafloor } from './world/seafloor.js';
 import { createThings } from './world/things.js';
+import { createCaves } from './world/caves.js';
+import { createLandmarks } from './world/landmarks.js';
+import { createLoot } from './play/loot.js';
+import { createSurvival } from './play/survival.js';
+import { createTitle } from './ui/title.js';
+import { createVitals } from './ui/vitals.js';
 
 // the loading screen is plain HTML and CSS in index.html, so it is up before this script has even arrived
 const loader = document.getElementById('loader');
@@ -113,6 +121,10 @@ async function main() {
   scene.add(island.group);
   systems.push(island);
   island.forest.setRenderer?.(renderer); // it photographs its trees for drawing them far off (jungle-impostor.js)
+  // the fresh water: streams, falls and pools on the islands (world/streams.js)
+  const streams = createStreams({ renderer, scene, quality });
+  scene.add(streams.group);
+  systems.push(streams);
 
   const surface = createSurface({ quality });
   scene.add(surface.mesh);
@@ -141,6 +153,14 @@ async function main() {
   const things = createThings({ renderer, scene, quality, reef });
   scene.add(things.group);
   systems.push(things);
+  // the caves in the cliffs and the hills (world/caves.js)
+  const caves = createCaves({ renderer, scene, camera });
+  scene.add(caves.group);
+  systems.push(caves);
+  // the ruins, the summit lookouts and what was left behind (world/landmarks.js)
+  const landmarks = createLandmarks({ renderer, scene, camera });
+  scene.add(landmarks.group);
+  systems.push(landmarks);
 
   // what you cannot walk through: trunks from the forest, boulders and logs from the undergrowth
   const rocks = [];
@@ -149,9 +169,15 @@ async function main() {
     island.undergrowth.blockersNear(x, z, radius, rocks);
     for (const b of rocks) out.push(b);
     island.wallsNear(x, z, radius, out);
+    streams.blockersNear(x, z, radius, out);
+    caves.wallsNear(x, z, radius, out, camera.position.y);
+    landmarks.wallsNear(x, z, radius, out, camera.position.y);
     return out;
   };
-  const swimmer = createSwimmer({ camera, element: canvas, coralTop: (x, z) => Math.max(coralTop(x, z), outer.top(x, z)), obstacles, platform: island.deckAt, solids: things.solids });
+  // (and the rock over a cave stands to be walked on, and the bank of shingle before a sea cave, and a ruin's
+  // terrace or a lookout's deck)
+  const platform = (x, z, feet) => Math.max(island.deckAt(x, z), caves.roofAt(x, z, feet), landmarks.deckAt(x, z));
+  const swimmer = createSwimmer({ camera, element: canvas, coralTop: (x, z) => Math.max(coralTop(x, z), outer.top(x, z)), obstacles, platform, solids: things.solids });
   senses.listen(swimmer);
   const boat = createBoat({ mesh: island.boat, swimmer, particles });
   // the boat's wake and your ripples on the sea
@@ -162,7 +188,14 @@ async function main() {
   systems.push(deep);
   const breach = createBreach({ swimmer, particles, post, renderer, camera, world });
   const audio = createLiveAudio({ swimmer, camera, fishes, weather, boat, island, quality });
-  if (FLAGS.hud) createHud({ swimmer, audio, boat, deep });
+  // things to pick up, the survival run that uses them, and the title screen that starts either mode
+  const loot = createLoot({ scene });
+  systems.push(loot);
+  const run = createSurvival({ swimmer, loot, weather, deep });
+  if (FLAGS.hud) createHud({ swimmer, audio, boat, deep, run, loot });
+  const title = createTitle({ swimmer, run, loot, audio, canvas, show: FLAGS.menu });
+  const vitals = FLAGS.hud ? createVitals({ run, title }) : null;
+  if (!FLAGS.menu) loot.group.visible = FLAGS.mode === 'survive';
 
   // The frame-rate governor. The quality level fixed what the world is made of; this holds the frame rate by
   // trading resolution, a little at a time, and gives it back when there is room. A device that still cannot
@@ -214,6 +247,7 @@ async function main() {
     world.time += dt;
     uniforms.time.value = world.time;
     // you move first: the fish, the turtle and the culling all react to where you are
+    title.frame(dt, world.time);
     swimmer.update(dt, world.time, baseFov);
     weather.update(dt, world.time, camera);
     senses.update(dt, world.time, camera, swimmer, turtle);
@@ -229,6 +263,8 @@ async function main() {
     if (atReef !== reefLife[0].on) for (const s of reefLife) { s.on = atReef; s.object.visible = atReef; }
     for (const s of systems) if (atReef || !reefOnly.has(s)) s.update(dt, world.time, camera);
     breach.update(dt, world.time);
+    run.update(dt, world.time);
+    vitals?.update(dt, swimmer, weather.daylight.hour);
     audio.update(dt, world.time);
     lights.update(camera);
     // sunbeams only exist seen from under the water
@@ -247,7 +283,8 @@ async function main() {
     last = now;
     if (world.frozen) return;
     const t0 = performance.now();
-    tick(dt);
+    // the pause card and the endings stop the clock; the picture is still drawn
+    tick(title.paused ? 0 : dt);
     governor.submitted(t0);
   });
 
@@ -267,8 +304,8 @@ async function main() {
 
   // Hooks for the recorder and the test scripts.
   window.__reef = {
-    governor, tier: qualityName,
-    renderer, scene, camera, world, post, swimmer, boat, turtle, fishes, schools, particles, anemones, reef, lights, caustics, surface, island, systems, senses, audio, outer, weather, seafloor, things, deep, abyss: deep.creature,
+    governor, tier: qualityName, loot, run, title,
+    renderer, scene, camera, world, post, swimmer, boat, turtle, fishes, schools, particles, anemones, reef, lights, caustics, surface, island, streams, systems, senses, audio, outer, weather, seafloor, things, caves, landmarks, deep, abyss: deep.creature,
     quality: qualityName,
     freeze() { world.frozen = true; },
     advance(dt) { tick(dt); },
@@ -280,6 +317,7 @@ async function main() {
   };
 
   await ready;
+  if (!FLAGS.menu && (FLAGS.mode === 'survive' || FLAGS.mode === 'explore')) title.play(FLAGS.mode, { resume: FLAGS.mode === 'survive' && run.hasSave() });
   document.body.classList.add('ready');
   // fade away over the first frame, then leave the page so it costs nothing while you swim
   loader?.classList.add('done');

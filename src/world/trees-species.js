@@ -1293,7 +1293,26 @@ export const SPECIES = {
   },
   snag: { variants: 3, lod: 0.9, far: true, make: (s, v) => snag(s, [{ height: 12 }, { height: 18 }, { height: 7 }][v]) },
   scaevola: { variants: 3, lod: 0.65, far: true, make: (s, v) => scaevola(s, [{ height: 1.8, spread: 3 }, { height: 2.4, spread: 3.6 }, { height: 1.4, spread: 2.4 }][v]) },
+  // The trees of the islands' own characters (biome-species.js draws them; there are no old shapes, only their
+  // measures). The wind-bent tree's crown lies downwind of its foot, along local +x.
+  windtree: {
+    variants: 2, lod: 1, far: true,
+    make: (s, v) => measured([
+      { height: 6.6, crowns: [{ c: [3.4, 4.6, 0], r: 3.6, ry: 1.3, k: 0.6 }], trunks: [[0, 0, 0.32]], reach: 3.4, lines: [] },
+      { height: 8.4, crowns: [{ c: [3.0, 5.9, 0], r: 3.9, ry: 1.5, k: 0.6 }], trunks: [[0, 0, 0.36]], reach: 3.8, lines: [] },
+    ][v]),
+  },
+  cloudtree: {
+    variants: 2, lod: 0.9, far: true,
+    make: (s, v) => measured([
+      { height: 6.6, crowns: [{ c: [0, 5.0, 0], r: 3.4, ry: 1.5, k: 0.8 }], trunks: [[0, 0, 0.3]], reach: 3.2, lines: [] },
+      { height: 8.6, crowns: [{ c: [0, 6.6, 0], r: 4.0, ry: 1.8, k: 0.8 }], trunks: [[0, 0, 0.34]], reach: 3.8, lines: [] },
+    ][v]),
+  },
 };
+
+/** A species that has only its measures here (its shape is built elsewhere): an empty old shape. */
+const measured = (meta) => ({ meta, build: () => new Geo() });
 
 /** Every shape, in a fixed order: [{ species, variant, seed }]. */
 export function shapeList() {

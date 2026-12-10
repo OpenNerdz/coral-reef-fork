@@ -6,8 +6,11 @@
 import { TIER } from '../core/config.js';
 import { fbm2, smooth, clamp } from '../core/noise.js';
 import { biomeAt, heightAt } from './isle-shape.js';
+import { inWater, wetAt } from './streams-plan.js';
+import { keepClear } from './landmarks-plan.js';
 import { rand } from './ground-kit.js';
 import { STRIDE, accentOf } from './ground-material.js';
+import { floraOf, groundEnv, refuse } from './biome-plant.js';
 
 export const CELL = 8;
 const G = CELL + 1;
@@ -106,6 +109,8 @@ export function flora(isle) {
     glory: pick(['pink', 'purple', 'lilac', 'pink'], 2),
     shrubFlowering: r.range(0.1, 0.45),
   };
+  // and by the island's character (biome-plant.js)
+  floraOf(isle, w, f);
   floras.set(isle, f);
   return f;
 }
@@ -183,7 +188,8 @@ function env(cell, x, z) {
   E.hill = smooth(5, 16, E.y);
   // how far this point lies below the ground a couple of metres round it: leaves and twigs drift into hollows
   E.hollow = clamp(((gridY(cell, x - 2, z) + gridY(cell, x + 2, z) + gridY(cell, x, z - 2) + gridY(cell, x, z + 2)) / 4 - E.y) * 4);
-  return E;
+  // what the island's character makes of it: grassland, a palm grove's open floor, a mountain's zones (biome-plant.js)
+  return groundEnv(cell.isle, x, z, E);
 }
 /** The cell's sampled ground height at a point (clamped to the cell). */
 function gridY(cell, x, z) {
@@ -259,6 +265,12 @@ export function plantCell(cell, tier) {
   const emit = (name, x, z, { yaw, scale = 1, yScale = 1, hue = 0, accent = -1, light = 1, fade = 1, sink = 0, y = null, follow = 1, lie = null, cliff = false }) => {
     const sp = SPECIES_INDEX[name];
     const e = E;
+    // nothing grows in a stream or a pool; only stones lie in its bed (streams-plan.js)
+    if (name !== 'rock' && inWater(x, z)) return;
+    // nor what the island's character does not grow there: beach things in the mangroves' mud, plants on a bare top
+    if (!cliff && refuse(name, e, x, z)) return;
+    // nor on a cave's rock or in its mouth, nor on a landmark's ground (landmarks-plan.js): a log nor any end of it
+    if (keepClear(isle, x, z, Array.isArray(lie) ? Math.max(-lie[0], lie[1]) : name === 'outcrop' ? 1.3 * scale : 0)) return;
     // nothing but rock, fern and the odd tuft holds on to a rock face (save on a cliff's ledges: `cliff`)
     if (!cliff && e.slope > 0.95 && name !== 'rock' && name !== 'outcrop' && !((name === 'swordFern' || name === 'nestFern' || name === 'tallGrass') && e.slope < 1.6)) return;
     // long things (lie = [from, to] along local x, in metres) are laid along the real ground, flat spreads
@@ -267,10 +279,12 @@ export function plantCell(cell, tier) {
       const fit = typeof lie === 'number' ? spread(isle, x, z, lie) : settle(isle, x, z, yaw, lie[0], lie[1], e);
       if (!fit) return;
       tmp.push({ sp, v: [x, fit[0] - sink, z, yaw, scale, yScale, fit[1], fit[2], hue, accent, light, SPECIES[sp].range * fade] });
-      return;
+      return true;
     }
     const gy = y ?? heightAt(x, z, isle);
     tmp.push({ sp, v: [x, gy - sink, z, yaw, scale, yScale, e.gx * follow, e.gz * follow, hue, accent, light, SPECIES[sp].range * fade] });
+    // (true: it is there, so what it blocks is too)
+    return true;
   };
   // the trees standing in this cell (palms along the shore drop nuts and fronds; forest trees, leaves and twigs)
   trees.length = 0;
@@ -355,18 +369,19 @@ export function plantCell(cell, tier) {
       if (r() > p) return;
       const s = r.range(0.9, 1.8);
       const yaw = r() * Math.PI * 2;
-      emit('outcrop', x, z, { yaw, scale: s, yScale: r.range(0.7, 1.1), sink: 0.15 * s, light: e.light, accent: 0.3 + 0.6 * e.forest + 0.3 * e.hill, fade: fadeFar(r), hue: r.range(-1, 1) });
+      const put = emit('outcrop', x, z, { yaw, scale: s, yScale: r.range(0.7, 1.1), sink: 0.15 * s, light: e.light, accent: 0.3 + 0.6 * e.forest + 0.3 * e.hill, fade: fadeFar(r), hue: r.range(-1, 1) });
       claim(x, z, 1.6 * s);
-      blockers.push({ x, z, r: 1.15 * s, outcrop: true, yaw, s });
+      if (put) blockers.push({ x, z, r: 1.15 * s, outcrop: true, yaw, s });
     });
     scatter('rockGrey', 0.035, (x, z, r) => {
       const e = env(cell, x, z);
       if (e.inland < 1) return;
-      const p = (0.05 + smooth(0.2, 1, e.hill + e.slope * 0.7)) * smooth(0.35, 0.65, patch(x, z, 0.05, 12)) * (1 - e.path * 0.9);
+      // (and strewn over bare ground: a mountain's top, a volcano's lava, biome-plant.js)
+      const p = (0.05 + smooth(0.2, 1, e.hill + e.slope * 0.7)) * smooth(0.35, 0.65, patch(x, z, 0.05, 12) + 0.45 * (e.bare ?? 0)) * (1 - e.path * 0.9);
       if (r() > p) return;
       const s = r.range(0.25, 1.1) * (r() < 0.12 ? 1.8 : 1) * (0.7 + 0.5 * e.hill);
-      emit('rock', x, z, { yaw: r() * Math.PI * 2, scale: s, yScale: r.range(0.55, 1.05), sink: 0.06 * s, light: e.light, accent: 0.2 + 0.7 * e.forest, fade: fadeFar(r), hue: r.range(-0.55, 0.15) });
-      if (s > 0.75) blockers.push({ x, z, r: 0.5 * s });
+      const put = emit('rock', x, z, { yaw: r() * Math.PI * 2, scale: s, yScale: r.range(0.55, 1.05), sink: 0.06 * s, light: e.light, accent: 0.2 + 0.7 * e.forest, fade: fadeFar(r), hue: r.range(-0.55, 0.15) - 0.45 * (e.dark ?? 0) });
+      if (put && s > 0.75) blockers.push({ x, z, r: 0.5 * s });
       claim(x, z, 0.45 * s);
       // stones broken off it lie scattered below, the further down the steeper it is
       const loose = Math.round(r.range(0, 2) + 4 * smooth(0.15, 0.7, e.slope));
@@ -386,8 +401,8 @@ export function plantCell(cell, tier) {
       const p = (e.y > 0.05 && e.y < 0.6 ? 0.25 : 0) + e.berm * 0.4 + e.forest * 0.18;
       if (e.s < 0.3 || r() > p * smooth(0.5, 0.75, patch(x, z, 0.04, 13))) return;
       const s = r.range(0.2, 0.75);
-      emit('rock', x, z, { yaw: r() * Math.PI * 2, scale: s, yScale: r.range(0.45, 0.85), sink: 0.08 * s, light: e.light, accent: 0.6 * e.forest, fade: fadeFar(r), hue: r.range(0.65, 1) });
-      if (s > 0.6) blockers.push({ x, z, r: 0.45 * s });
+      const put = emit('rock', x, z, { yaw: r() * Math.PI * 2, scale: s, yScale: r.range(0.45, 0.85), sink: 0.08 * s, light: e.light, accent: 0.6 * e.forest, fade: fadeFar(r), hue: r.range(0.65, 1) });
+      if (put && s > 0.6) blockers.push({ x, z, r: 0.45 * s });
       claim(x, z, 0.4 * s);
     });
     // ---- fallen timber
@@ -401,8 +416,8 @@ export function plantCell(cell, tier) {
       const radius = 0.07 * length * girth;
       // (moss in patches on most, all over a few: from where it lies, so the planting's own numbers are not disturbed)
       const mossy = Math.abs(Math.sin(x * 12.9898 + z * 78.233) * 43758.5453) % 1;
-      emit('log', x, z, { yaw, scale: length, yScale: girth, sink: radius * 0.12, light: e.light, accent: 0.3 + 0.5 * e.forest * mossy, fade: fadeFar(r), hue: r.range(-1, 0.6), lie: [-length / 2, length / 2] });
-      if (radius > 0.16) {
+      const put = emit('log', x, z, { yaw, scale: length, yScale: girth, sink: radius * 0.12, light: e.light, accent: 0.3 + 0.5 * e.forest * mossy, fade: fadeFar(r), hue: r.range(-1, 0.6), lie: [-length / 2, length / 2] });
+      if (put && radius > 0.16) {
         const steps = Math.max(2, Math.round(length / (radius * 2.2)));
         for (let k = 0; k <= steps; k++) {
           const t = k / steps - 0.5;
@@ -419,8 +434,8 @@ export function plantCell(cell, tier) {
       if (r() > p * smooth(0.4, 0.65, patch(x, z, 0.05, 14))) return;
       const length = r.range(1.0, 3.6);
       const yaw = e.a + Math.PI / 2 + r.range(-0.7, 0.7);
-      emit('driftwood', x, z, { yaw, scale: length, yScale: r.range(0.6, 1.2), sink: 0.03, fade: fadeFar(r), lie: [-length / 2, length / 2] });
-      if (length > 2.8) blockers.push({ x, z, r: 0.25 });
+      const put = emit('driftwood', x, z, { yaw, scale: length, yScale: r.range(0.6, 1.2), sink: 0.03, fade: fadeFar(r), lie: [-length / 2, length / 2] });
+      if (put && length > 2.8) blockers.push({ x, z, r: 0.25 });
       // the sea leaves its wood in tangles: a stick or two thrown across the big piece
       for (let k = r() < 0.55 ? 1 + Math.floor(r() * 2) : 0; k > 0; k--) {
         const t = r.range(-0.4, 0.4) * length, qx = x + Math.cos(yaw) * t + r.range(-0.3, 0.3), qz = z + Math.sin(yaw) * t + r.range(-0.3, 0.3);
@@ -501,6 +516,18 @@ export function plantCell(cell, tier) {
       if (r() > p || occAt(x, z)) return;
       emit('tallGrass', x, z, { yaw: r() * Math.PI * 2, scale: r.range(0.7, 1.2), yScale: r.range(0.75, 1.3), sink: 0.03, light: e.light, hue: fl.dryness + r.range(-0.25, 0.35) + e.berm * 0.3, fade: fadeThin(r) * 0.4 + 0.6 });
     });
+    // ---- the banks of the streams and pools: taro, ginger and heliconia crowd down to the water (streams-plan.js)
+    scatter('bank', 0.45, (x, z, r) => {
+      const w = wetAt(x, z);
+      if (w < 0.15 || w > 0.75) return;
+      const e = env(cell, x, z);
+      if (e.inland < 2 || r() > smooth(0.15, 0.4, w) * smooth(0.3, 0.55, patch(x, z, 0.06, 71)) || occAt(x, z)) return;
+      const pick = r(), s = r.range(0.8, 1.6), o = { yaw: r() * Math.PI * 2, yScale: r.range(0.85, 1.2), sink: 0.03, light: e.light, fade: fadeFar(r) };
+      if (pick < 0.55) emit('taro', x, z, { ...o, scale: s, hue: -0.3 + r.range(-0.15, 0.15) });
+      else if (pick < 0.82) emit('ginger', x, z, { ...o, scale: s * 0.8, hue: r.range(-0.2, 0.1), accent: r() < 0.5 ? r.pick(fl.ginger) : -1 });
+      else emit('heliconia', x, z, { ...o, scale: s * 0.8, hue: r.range(-0.2, 0.2), accent: r() < 0.75 ? r.pick(fl.heliconia) : -1 });
+      claim(x, z, 0.45);
+    });
   } else {
     // ---- the beach
     // the wrack line where the last tide left it, broken into drifts; an older, sparser, bleached one higher up
@@ -513,7 +540,7 @@ export function plantCell(cell, tier) {
       if (r() > fresh + old) return;
       emit('wrack', x, z, { yaw: e.a + Math.PI / 2 + r.range(-0.35, 0.35), scale: r.range(0.9, 1.5), yScale: 1, sink: 0.004, hue: old > fresh ? 0.6 : 0, fade: fadeThin(r) * 0.5 + 0.5 });
       // and along it what else the sea leaves: a husk, a stick of driftwood
-      if (fresh > 0.4 && r() < 0.06) emit('coconuts', x + r.range(-0.6, 0.6), z + r.range(-0.6, 0.6), { yaw: r() * Math.PI * 2, scale: r.range(0.85, 1.1), sink: 0.015, fade: fadeFar(r), hue: 0.4 });
+      if (fresh > 0.4 && r() < 0.06) emit('coconuts', x + r.range(-0.6, 0.6), z + r.range(-0.6, 0.6), { yaw: r() * Math.PI * 2, scale: r.range(0.85, 1.1), sink: 0.04, fade: fadeFar(r), hue: 0.4 });
       if (fresh > 0.4 && r() < 0.04) {
         const yaw = e.a + Math.PI / 2 + r.range(-0.5, 0.5), length = r.range(0.6, 1.6);
         emit('driftwood', x, z, { yaw, scale: length, yScale: r.range(0.45, 0.8), sink: 0.015, fade: fadeFar(r), lie: [-length / 2, length / 2] });
@@ -604,6 +631,18 @@ export function plantCell(cell, tier) {
       if (r() > p || occAt(x, z)) return;
       emit('nestFern', x, z, { yaw: r() * Math.PI * 2, scale: r.range(0.7, 1.4), yScale: r.range(0.8, 1.1), sink: 0.03, light: e.light, hue: r.range(-0.2, 0.2), fade: fadeFar(r) });
     });
+    // ferns, sedge and herbs thick along the water's edge (streams-plan.js)
+    scatter('bankFern', 2.6, (x, z, r) => {
+      const w = wetAt(x, z);
+      if (w < 0.12 || w > 0.8) return;
+      const e = env(cell, x, z);
+      if (e.inland < 1 || r() > smooth(0.12, 0.45, w) * smooth(0.25, 0.5, patch(x, z, 0.08, 72)) || occAt(x, z)) return;
+      const pick = r(), o = { yaw: r() * Math.PI * 2, yScale: r.range(0.8, 1.2), sink: 0.03, light: e.light, fade: fadeThin(r) * 0.3 + 0.7 };
+      if (pick < 0.45) emit('swordFern', x, z, { ...o, scale: r.range(0.9, 1.9), hue: r.range(-0.35, 0.1) });
+      else if (pick < 0.75) emit('sedge', x, z, { ...o, scale: r.range(0.9, 1.4), hue: r.range(-0.3, 0.1) });
+      else if (pick < 0.9) emit('herbs', x, z, { ...o, scale: r.range(0.9, 1.4), hue: r.range(-0.4, 0.1) });
+      else emit('nestFern', x, z, { ...o, scale: r.range(0.7, 1.2), hue: r.range(-0.2, 0.2) });
+    });
     scatter('palmling', 0.05, (x, z, r) => {
       const e = env(cell, x, z);
       if (e.s < 3) return;
@@ -626,7 +665,7 @@ export function plantCell(cell, tier) {
       const strand = Math.exp(-(((e.y - 0.8) / 0.3) ** 2)) * 0.22 * smooth(0.4, 0.6, patch(x, z, 0.09, 31));
       const p = (e.s < 2.5 ? 0 : e.berm * 0.4 + e.edge * 0.35 + e.forest * 0.15 + smooth(-8, -3, e.inland) * 0.08) + strand;
       if (r() > p) return;
-      emit('coconuts', x, z, { yaw: r() * Math.PI * 2, scale: r.range(0.85, 1.15), sink: 0.015, light: e.light, fade: fadeFar(r), hue: strand > 0.05 ? 0.4 : 0 });
+      emit('coconuts', x, z, { yaw: r() * Math.PI * 2, scale: r.range(0.85, 1.15), sink: 0.04, light: e.light, fade: fadeFar(r), hue: strand > 0.05 ? 0.4 : 0 });
     });
     scatter('branch', 0.32, (x, z, r) => {
       const e = env(cell, x, z);
@@ -647,7 +686,7 @@ export function plantCell(cell, tier) {
           const h = r() * Math.PI * 2, d = t.r + r.range(0.3, 2.2);
           const qx = t.x + Math.cos(h) * d, qz = t.z + Math.sin(h) * d;
           env(cell, qx, qz);
-          emit('coconuts', qx, qz, { yaw: r() * Math.PI * 2, scale: r.range(0.85, 1.15), sink: 0.015, light: E.light, fade: fadeFar(r) });
+          emit('coconuts', qx, qz, { yaw: r() * Math.PI * 2, scale: r.range(0.85, 1.15), sink: 0.04, light: E.light, fade: fadeFar(r) });
         }
         for (let k = r() < 0.75 ? 1 + Math.floor(r() * 2.4) : 0; k > 0; k--) {
           // a frond falls with its base by the trunk and its tip outward

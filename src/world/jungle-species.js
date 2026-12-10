@@ -8,6 +8,7 @@
 // 0 near (every twig), 1 mid (fewer, bigger twigs over the same clumps, fewer sides).
 import { GB, V3, REG, BARK, LEAF, tube, frond, leaflets, spray, stalk, rosette, vine, lump, card, clump, randDir } from './jungle-geo.js';
 import { mulberry32, MEANS } from './jungle-atlas.js';
+import { bamboo, mangrove, windtree, cloudtree } from './biome-species.js';
 
 /** treeDetail (config.js): the worker sets it before building, so a weaker device builds lighter near shapes. */
 let DETAIL = 2;
@@ -387,50 +388,7 @@ function pandanus(v, lod) {
   return gb;
 }
 
-/** Mangrove: arching prop roots holding up a short trunk and a dense glossy crown. */
-function mangrove(v, lod) {
-  const rnd = mulberry32(131), gb = new GB();
-  const H = 6, hub = v3(0, 2.0, 0);
-  tube(gb, [{ x: 0, y: 1.6, z: 0, r: 0.16, bend: 0 }, { x: 0.2, y: 4.0, z: 0.1, r: 0.12, bend: 0.2 }], lod ? 4 : 6, REG.bark, 4, [1.25, 1.15, 1.05]);
-  const roots = lod ? 5 : 11;
-  for (let k = 0; k < roots; k++) {
-    const a = (k / roots) * TAU + rnd() * 0.4, out = 1.0 + rnd() * 0.9, y0 = 1.3 + rnd() * 1.2;
-    tube(gb, [{ x: 0, y: y0, z: 0, r: 0.07, bend: 0 }, { x: Math.cos(a) * out * 0.55, y: y0 + 0.2, z: Math.sin(a) * out * 0.55, r: 0.06, bend: 0 }, { x: Math.cos(a) * out, y: -0.2, z: Math.sin(a) * out, r: 0.06, bend: 0 }],
-      lod ? 3 : 4, REG.bark, 3, [1.1, 1.0, 0.92], { ao: (p) => 0.6 + 0.4 * Math.min(1, p.y / 2) });
-  }
-  void hub;
-  const lr = mulberry32(133 + lod);
-  for (const [x, y, z, r] of [[0.2, 4.6, 0.1, 1.9], [1.1, 4.0, 0.6, 1.3], [-0.9, 4.1, -0.5, 1.3], [-0.2, 4.0, 1.1, 1.2], [0.6, 4.0, -1.0, 1.2]]) {
-    const c = v3(x, y, z), len = lod ? 1.4 : 0.95;
-    clump(gb, lr, c, r, twigsFor(r, 0.7, len, lod ? 1.4 : 2), { regions: [REG.bushS1, REG.bushS2], len: [len * 0.85, len * 1.15], flat: 0.7, ao: (p) => 0.45 + 0.35 * Math.min(1, p.distanceTo(c) / r) + 0.2 * Math.min(1, (p.y - 3) / 3), bend: () => 0.25, color: () => T.dark, branchlets: lod ? 0 : 2 });
-  }
-  void H;
-  return gb;
-}
-
-/** Bamboo: a clump of jointed culms leaning out and arching over, narrow leaves hanging along their tops. */
-function bamboo(v, lod) {
-  const rnd = mulberry32(151 + v), gb = new GB(), lr = mulberry32(157 + lod);
-  const n = v ? 14 : 20, H = v ? 8.5 : 10.5;
-  for (let k = 0; k < n; k++) {
-    const a = rnd() * TAU, r0 = 0.15 + 0.55 * Math.sqrt(rnd()), h = H * (0.65 + 0.4 * rnd()), out = 2.2 + 3.4 * rnd();
-    const x0 = Math.cos(a) * r0, z0 = Math.sin(a) * r0, segs = lod ? 3 : 6;
-    const path = [];
-    for (let s = 0; s <= segs; s++) {
-      const t = s / segs;
-      path.push({ x: x0 + Math.cos(a) * out * t * t, y: h * t - out * 0.25 * t * t * t, z: z0 + Math.sin(a) * out * t * t, r: 0.065 * (1 - 0.5 * t), bend: 1.2 * t * t });
-    }
-    tube(gb, path, lod ? 3 : 5, REG.palmTrunk, 0.9, k % 5 === 0 ? [1.5, 1.4, 0.65] : [0.75, 1.15, 0.5]);
-    // leaves on the upper culm, in hanging sprays
-    const m = lod ? 4 : 9;
-    for (let q = 0; q < m; q++) {
-      const t = 0.45 + 0.55 * (q / m), p = path[Math.min(segs, Math.round(t * segs))];
-      const base = v3(p.x, p.y, p.z), dir = randDir(lr); dir.y = -Math.abs(dir.y) * 0.5 - 0.1; dir.normalize();
-      spray(gb, base, dir, lr() * 6.28, lod ? 1.6 : 1.15, q & 1 ? REG.sprayB1 : REG.sprayB2, { bend: () => 1.2 * t * t, flut: 0.1, droop: 0.2, color: T.bright, ao: () => 0.7 + 0.3 * t });
-    }
-  }
-  return gb;
-}
+// (the mangrove and the bamboo are in biome-species.js, with the other trees that make the islands differ)
 
 /** A dead tree: bare grey bark, broken limbs, lianas hanging off it. */
 function snag(v, lod) {
@@ -536,7 +494,7 @@ export const JUNGLE = {
     variants: [1, 1, 1], pick: () => 0,
     build: (v, lod) => broadleaf({ H: 5, R: 3.8, ry: 2, r0: 0.19, limbs: 4, lean: 0.6, wander: 0.5, sprays: [REG.bushS2, REG.bushS1], tint: heliotropeTint, bark: T.barkPale, moss: false, silver: true }, lod, 391),
   },
-  mangrove: { variants: [1, 1, 1], build: (v, lod) => mangrove(v, lod), pick: () => 0 },
+  mangrove: { variants: [1, 1, 2], build: (v, lod) => mangrove(v, lod), pick: (ov, n) => ov % n },
   pandanus: { variants: [1, 2, 2], build: (v, lod) => pandanus(v, lod), pick: (ov, n) => Math.min(n - 1, ov === 1 ? 1 : 0) },
   banana: { variants: [1, 2, 2], build: (v, lod) => banana(v, lod), pick: (ov, n) => Math.min(n - 1, ov === 1 ? 1 : 0) },
   papaya: { variants: [1, 1, 1], build: (v, lod) => papaya(v, lod), pick: () => 0 },
@@ -548,6 +506,8 @@ export const JUNGLE = {
   },
   snag: { variants: [1, 2, 2], build: (v, lod) => snag(v, lod), pick: (ov, n) => Math.min(n - 1, ov === 1 ? 1 : 0) },
   scaevola: { variants: [1, 1, 1], build: (v, lod) => shrub(v, lod, { seed: 451, size: 1.5, regions: [REG.bushS2, REG.bushS1], tint: [1.05, 1.28, 0.78] }), pick: () => 0 },
+  windtree: { variants: [1, 1, 2], build: (v, lod) => windtree(v, lod), pick: (ov, n) => ov % n },
+  cloudtree: { variants: [1, 1, 2], build: (v, lod) => cloudtree(v, lod), pick: (ov, n) => ov % n },
 };
 
 /** Ground plants drawn with the jungle's material (undergrowth.js): name -> build(lod). Two levels each. */

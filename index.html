@@ -95,7 +95,7 @@
               background: rgba(5, 60, 110, .62); backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px); border: 1px solid rgba(255, 255, 255, .3);
               opacity: 0; transform: scale(.96); transform-origin: top right; transition: opacity .25s, transform .25s; }
   .chartbox.on { opacity: 1; transform: none; }
-  .chart { width: min(300px, 70vw); height: min(300px, 70vw); display: block; }
+  .chart { --c: min(420px, 70vw, calc(100vh - 130px)); width: var(--c); height: var(--c); display: block; border-radius: 8px; }
   .seed { font-size: 11px; opacity: .8; text-align: center; padding-top: 3px; letter-spacing: .04em; }
   .sound { position: absolute; top: calc(14px + env(safe-area-inset-top)); right: calc(14px + env(safe-area-inset-right)); }
 

@@ -4,10 +4,7 @@
 // boat beside it, and one corner button for the chart, which also holds "call the boat" and the sound.
 // With ?hud=0 none of it is made.
 import { IS_TOUCH, SEED } from '../core/config.js';
-import { ISLANDS, WORLD_RADIUS, DEEPS } from '../world/archipelago.js';
-import { FEATURES } from '../world/features.js';
-import { coastline, beachWidth } from '../world/isle-shape.js';
-import { HOME } from '../world/layout.js';
+import { createChart, FINDS } from './chart.js';
 
 const SPEAKER = '<path d="M4 9v6h4l5 4V5L8 9H4z"/>';
 const ON = `<svg viewBox="0 0 24 24" aria-hidden="true">${SPEAKER}<path class="s" d="M16 8.5a5 5 0 0 1 0 7M18.6 6a8.5 8.5 0 0 1 0 12"/></svg>`;
@@ -19,94 +16,6 @@ const CLOSE = '<svg viewBox="0 0 24 24" aria-hidden="true"><path class="s" d="M6
 
 const BOAT = '<svg viewBox="0 0 24 24" aria-hidden="true"><path class="s" d="M3 15h18l-2.5 4.5h-13zM12 3v10M12 4.5l6 7.5h-6"/></svg>';
 const CHART = '<svg viewBox="0 0 24 24" aria-hidden="true"><path class="s" d="M3 6l6-2 6 2 6-2v14l-6 2-6-2-6 2zM9 4v14M15 6v14"/></svg>';
-
-/** The chart: every island of this visit's archipelago, where you are and where the boat is. */
-// What there is to find (world/features.js), as the chart and the count see it: boulder fields are scenery.
-const FINDS = FEATURES.filter((f) => f.kind !== 'boulders');
-const MARK = { wreck: '#ffb38a', whalefall: '#f2ead8', vents: '#ff8a4a', pinnacle: '#9ff0d0', hole: '#7db8ff', arch: '#e6d9a8' };
-
-function createChart(swimmer, boat, found) {
-  const size = 300, scale = size / (WORLD_RADIUS * 2 + 80);
-  const canvas = document.createElement('canvas');
-  const ratio = Math.min(2, devicePixelRatio || 1);
-  canvas.width = canvas.height = size * ratio;
-  canvas.className = 'chart';
-  const g = canvas.getContext('2d');
-  const X = (x) => (x - HOME.x) * scale + size / 2, Y = (z) => (z - HOME.z) * scale + size / 2;
-  // the islands never move: paint them once
-  const land = document.createElement('canvas');
-  land.width = land.height = size * ratio;
-  const lg = land.getContext('2d');
-  lg.scale(ratio, ratio);
-  const outline = (isle, grow) => {
-    lg.beginPath();
-    for (let i = 0; i <= 72; i++) {
-      const a = (i / 72) * Math.PI * 2;
-      const d = Math.max(0, coastline(a, isle) + grow(a));
-      lg[i ? 'lineTo' : 'moveTo'](X(isle.x + Math.cos(a) * d), Y(isle.z + Math.sin(a) * d));
-    }
-    lg.closePath();
-  };
-  // deep water, soft-edged: where the floor falls away (a trench is a line, the rest are round)
-  for (const d of DEEPS) {
-    const dark = Math.min(1, -d.depth / 300), w = Math.max(3, (d.w ?? d.r) * scale);
-    lg.save();
-    lg.filter = `blur(${Math.max(1.5, w * 0.35)}px)`;
-    lg.strokeStyle = lg.fillStyle = `rgba(6, 28, 74, ${0.35 + 0.4 * dark})`;
-    if (d.kind === 'trench') {
-      lg.lineWidth = w * 2; lg.lineCap = 'round';
-      lg.beginPath(); lg.moveTo(X(d.x0), Y(d.z0)); lg.lineTo(X(d.x1), Y(d.z1)); lg.stroke();
-    } else { lg.beginPath(); lg.arc(X(d.x), Y(d.z), w, 0, 7); lg.fill(); }
-    lg.restore();
-  }
-  for (const isle of ISLANDS) { outline(isle, () => (isle.flat ?? 30) + 16); lg.fillStyle = 'rgba(96, 226, 220, .5)'; lg.fill(); }
-  for (const isle of ISLANDS) {
-    outline(isle, () => 0); lg.fillStyle = '#f3ecd6'; lg.fill();
-    outline(isle, (a) => -beachWidth(a, isle)); lg.fillStyle = isle.kind === 'jungle' ? '#2f6a2c' : '#4d8a38'; lg.fill();
-  }
-  lg.fillStyle = 'rgba(255, 150, 120, .9)';
-  lg.beginPath(); lg.arc(X(HOME.x), Y(HOME.z), 3, 0, 7); lg.fill();
-  return {
-    canvas,
-    draw() {
-      g.setTransform(ratio, 0, 0, ratio, 0, 0);
-      g.clearRect(0, 0, size, size);
-      g.drawImage(land, 0, 0, size, size);
-      // what you have found so far: a mark each, a cross for a wreck
-      g.lineWidth = 1.4;
-      for (const f of FINDS) {
-        const fx = X(f.x), fy = Y(f.z);
-        if (!found.has(f.id)) {
-          // a wreck you have not seen is a rumour: a faint ring about where it went down, to give you somewhere to look
-          if (f.kind !== 'wreck') continue;
-          const ox = Math.sin(f.id * 12.9898) * 5, oy = Math.cos(f.id * 78.233) * 5;
-          g.strokeStyle = 'rgba(255, 220, 190, .38)';
-          g.setLineDash([2, 2]);
-          g.beginPath(); g.arc(fx + ox, fy + oy, 8, 0, 7); g.stroke();
-          g.setLineDash([]);
-          continue;
-        }
-        g.strokeStyle = g.fillStyle = MARK[f.kind] ?? '#fff';
-        g.beginPath();
-        if (f.kind === 'wreck') { g.moveTo(fx - 3, fy - 3); g.lineTo(fx + 3, fy + 3); g.moveTo(fx + 3, fy - 3); g.lineTo(fx - 3, fy + 3); g.stroke(); }
-        else { g.arc(fx, fy, 2.2, 0, 7); g.fill(); }
-      }
-      g.fillStyle = '#fff';
-      g.strokeStyle = 'rgba(0, 40, 70, .8)';
-      g.lineWidth = 1;
-      // the boat: a small diamond
-      const bx = X(boat.position.x), by = Y(boat.position.z);
-      g.beginPath(); g.moveTo(bx, by - 4); g.lineTo(bx + 3, by); g.lineTo(bx, by + 4); g.lineTo(bx - 3, by); g.closePath(); g.fill(); g.stroke();
-      // you: an arrow pointing the way you face
-      g.save();
-      g.translate(X(swimmer.position.x), Y(swimmer.position.z));
-      g.rotate(-swimmer.yaw);
-      g.fillStyle = '#ffd34a';
-      g.beginPath(); g.moveTo(0, -7); g.lineTo(4.5, 5); g.lineTo(0, 2.5); g.lineTo(-4.5, 5); g.closePath(); g.fill(); g.stroke();
-      g.restore();
-    },
-  };
-}
 
 const el = (tag, className, html = '') => {
   const e = document.createElement(tag);
@@ -270,7 +179,7 @@ function createTouchControls({ root, swimmer, boat, audio, chartBox, showChart }
   };
 }
 
-export function createHud({ swimmer, audio, boat, deep = null }) {
+export function createHud({ swimmer, audio, boat, deep = null, run = null, loot = null }) {
   const root = el('div', `hud${IS_TOUCH ? ' touch' : ''}`);
 
   const hint = el('div', 'hint', IS_TOUCH
@@ -285,17 +194,29 @@ export function createHud({ swimmer, audio, boat, deep = null }) {
 
   // what has been found this visit: coming within sight of a thing marks it on the chart
   const found = new Set();
-  const chart = createChart(swimmer, boat, found);
+  const chart = createChart({ swimmer, boat, found, run, loot, size: IS_TOUCH ? 300 : 420 });
   const seed = el('div', 'seed', `archipelago ${SEED}`);
-  const seedText = () => { seed.textContent = `archipelago ${SEED} · found ${found.size} of ${FINDS.length}`; };
+  const seedText = () => { seed.textContent = `archipelago ${SEED} · found ${found.size} of ${FINDS.length} · ${IS_TOUCH ? 'tap' : 'N or click'}: ${chart.zoom === 'world' ? 'close up' : 'whole chart'}`; };
   seedText();
   const chartBox = el('div', 'chartbox');
   chartBox.append(chart.canvas, seed);
   root.append(chartBox);
   let chartOn = false;
   let refresh = () => {};
-  const showChart = (on) => { chartOn = on; chartBox.classList.toggle('on', on); if (on) chart.draw(); refresh(); };
-  addEventListener('keydown', (e) => { if (e.code === 'KeyN' && !e.repeat) showChart(!chartOn); });
+  // while it is open it is drawn every frame: it turns with you, and its soundings come in a few rows a frame
+  const live = () => { if (!chartOn) return; chart.draw(); requestAnimationFrame(live); };
+  const showChart = (on) => { const was = chartOn; chartOn = on; chartBox.classList.toggle('on', on); if (on && !was) live(); refresh(); };
+  // N: the waters round you, then the whole archipelago, then away
+  addEventListener('keydown', (e) => {
+    if (e.code !== 'KeyN' || e.repeat) return;
+    if (!chartOn) { chart.zoom = 'area'; showChart(true); } else if (chart.zoom === 'area') { chart.zoom = 'world'; seedText(); } else showChart(false);
+    seedText();
+  });
+  // a click or a tap on the chart itself changes between the two
+  chart.canvas.style.pointerEvents = 'auto';
+  chart.canvas.style.cursor = 'pointer';
+  chart.canvas.addEventListener(IS_TOUCH ? 'touchend' : 'click', (e) => { e.stopPropagation(); e.preventDefault(); if (chartOn) { chart.toggle(); seedText(); } });
+  chart.canvas.addEventListener('mousedown', (e) => e.stopPropagation());
 
   let touch = null;
   let label = () => {};
@@ -388,7 +309,6 @@ export function createHud({ swimmer, audio, boat, deep = null }) {
   refresh = () => {
     const mode = modeOf(swimmer, boat);
     const near = mode !== 'start' && mode !== 'boat' && boat.near;
-    if (chartOn) chart.draw();
     touch?.update(mode, near, chartOn);
     const now = performance.now();
     if (mode === 'start') return say('');

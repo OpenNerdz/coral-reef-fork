@@ -51,6 +51,8 @@ export const REG = {
   sprayB2:   {x: 1536, y: 1536, w: 256, h: 512},
   deadFrond: {x: 1792, y: 1024, w: 256, h: 1024},
   blank:     {x: 1800, y: 776, w: 48, h: 48},     // plain white: leaves made of real geometry take their colour from it
+  culm:      {x: 1728, y: 1280, w: 64, h: 256},   // a bamboo culm, tiling up it and round it; bamboo's leafy twigs
+  bambooLeaf: {x: 1856, y: 768, w: 128, h: 256},
 };
 
 /** The mean colour (linear) of what is painted in a region, for real leaflets that stand in for painted ones. */
@@ -732,6 +734,59 @@ function paintFlower(ctx, r, rnd) {
 }
 
 /**
+ * A bamboo culm, tiling up the stem (four internodes to the region) and round it: green, finely streaked
+ * lengthways, each node a dark groove under a pale raised lip with the white waxy bloom fading down from it,
+ * here and there the brown scar of a fallen sheath, and a few crusts of lichen. Everything that crosses an edge
+ * is drawn again across the other, so it tiles both ways.
+ */
+function paintCulm(ctx, r, rnd) {
+  const wrap = (fn) => { for (const dx of [-r.w, 0, r.w]) for (const dy of [-r.h, 0, r.h]) fn(dx, dy); };
+  ctx.save();
+  ctx.beginPath(); ctx.rect(r.x, r.y, r.w, r.h); ctx.clip();
+  ctx.fillStyle = hsl(86, 40, 37); ctx.fillRect(r.x, r.y, r.w, r.h);
+  // broad, faint bands of a yellower and a bluer green along it
+  for (let k = 0; k < 10; k++) {
+    const x = r.x + rnd() * r.w, w = 4 + rnd() * 14, c = rnd() < 0.5 ? hsl(70, 45, 46, 0.16) : hsl(110, 35, 26, 0.18);
+    wrap((dx) => { ctx.fillStyle = c; ctx.fillRect(x + dx, r.y, w, r.h); });
+  }
+  // fine streaks lengthways
+  for (let k = 0; k < 320; k++) {
+    const x = r.x + rnd() * r.w, y = r.y + rnd() * r.h, w = 0.6 + rnd() * 1.3, L = 12 + rnd() * 70;
+    const c = rnd() < 0.55 ? hsl(78 + rnd() * 20, 38, 46 + rnd() * 10, 0.22) : hsl(100, 40, 20, 0.22);
+    wrap((dx, dy) => { ctx.fillStyle = c; ctx.fillRect(x + dx, y + dy, w, L); });
+  }
+  const nodes = 4, gap = r.h / nodes;
+  for (let k = 0; k < nodes; k++) {
+    const y = r.y + (k + 0.5) * gap + (rnd() - 0.5) * 6;
+    // the bloom: white wax just under the node, fading downward
+    const wax = ctx.createLinearGradient(0, y, 0, y + gap * 0.4);
+    wax.addColorStop(0, hsl(75, 14, 80, 0.5)); wax.addColorStop(1, hsl(75, 14, 80, 0));
+    ctx.fillStyle = wax; ctx.fillRect(r.x, y, r.w, gap * 0.4);
+    // a little swelling above it, a shade darker toward the groove
+    const sw = ctx.createLinearGradient(0, y - 12, 0, y);
+    sw.addColorStop(0, hsl(90, 40, 30, 0)); sw.addColorStop(1, hsl(90, 40, 24, 0.45));
+    ctx.fillStyle = sw; ctx.fillRect(r.x, y - 12, r.w, 12);
+    // the groove and its pale lip
+    ctx.fillStyle = hsl(60, 30, 18, 0.95); ctx.fillRect(r.x, y - 1.6, r.w, 3.2);
+    ctx.fillStyle = hsl(72, 32, 58, 0.75); ctx.fillRect(r.x, y - 4.6, r.w, 2.6);
+    // where a sheath fell: a ragged brown band part way round, its torn remnants hanging down
+    if (rnd() < 0.75) {
+      const x0 = r.x + rnd() * r.w, w = r.w * (0.25 + 0.45 * rnd());
+      wrap((dx) => {
+        ctx.fillStyle = hsl(34, 36, 42, 0.8); ctx.fillRect(x0 + dx, y + 1.6, w, 2.5 + rnd() * 2);
+        for (let q = 0; q < 4; q++) { ctx.fillStyle = hsl(36, 34, 52, 0.55); ctx.fillRect(x0 + dx + rnd() * w, y + 3, 1.5 + rnd() * 3, 4 + rnd() * 12); }
+      });
+    }
+  }
+  // lichen and dry spots
+  for (let k = 0; k < 36; k++) {
+    const x = r.x + rnd() * r.w, y = r.y + rnd() * r.h, a = 1.5 + rnd() * 5, b = 1 + rnd() * 3, c = rnd() < 0.6 ? hsl(70, 12, 70, 0.3) : hsl(40, 30, 40, 0.3);
+    wrap((dx, dy) => { ctx.fillStyle = c; ctx.beginPath(); ctx.ellipse(x + dx, y + dy, a, b, 0, 0, 6.283); ctx.fill(); });
+  }
+  ctx.restore();
+}
+
+/**
  * Paints the atlas at `size` (2048, 1024 or 512): bark is an ImageBitmap (or anything drawImage takes).
  * Returns the mip chain (see buildMips) as RGBA bytes, ready to move from a worker and upload as it is.
  */
@@ -780,6 +835,11 @@ export function paintAtlas(bark, size = 2048) {
   paintStrap(ctx, REG.strap, rnd);
   paintFlower(ctx, REG.flower, rnd);
   ctx.fillStyle = '#ffffff'; ctx.fillRect(REG.blank.x, REG.blank.y, REG.blank.w, REG.blank.h);
+  // bamboo (on a generator of its own, so everything above is painted exactly as it was): its culm, and its
+  // twigs of long narrow leaves
+  const rb = mulberry32(5151);
+  paintCulm(ctx, REG.culm, rb);
+  paintSpray(ctx, REG.bambooLeaf, rb, {len: [62, 92], wid: 0.15, h0: 78, hv: 22, s0: 46, l0: 27, tip: 0.9, gloss: false});
 
   const img = ctx.getImageData(0, 0, size, size);
   const k = size / ATLAS, rects = Object.values(REG).map(r => ({x: r.x * k, y: r.y * k, w: r.w * k, h: r.h * k}));
@@ -822,6 +882,7 @@ const SURFACE = {
   bladeC: {relief: 1.2, edge: 0.4, fine: 0.6, gloss: 0.2}, bladeD: {relief: 1.2, edge: 0.4, fine: 0.6, gloss: 0.2},
   tallA: {relief: 1.2, edge: 0.4, fine: 0.6, gloss: 0.2}, tallB: {relief: 1.2, edge: 0.4, fine: 0.6, gloss: 0.2},
   blank: {relief: 0, edge: 0, fine: 0, gloss: 0.55},
+  culm: {relief: 1.8, edge: 0, fine: 0.6, gloss: 0.3}, bambooLeaf: {relief: 2.0, edge: 0.8, fine: 0.55, gloss: 0.4},
 };
 
 const RELIEF = 4;

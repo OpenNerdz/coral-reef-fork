@@ -21,6 +21,8 @@ import { W } from './weather-uniforms.js';
 import { uniforms } from '../render/optics.js';
 import { detailTexture, detailNormal, toViewNormal } from '../render/surface-detail.js';
 import { seaCliff, spoke, heightAt, groundAt } from './isle-shape.js';
+import { wetAt } from './streams-plan.js';
+import { keepClear } from './landmarks-plan.js';
 import { TIER } from '../core/config.js';
 
 /** Mean thickness of a bed, metres. */
@@ -289,6 +291,10 @@ export function createCliffRocks(isle) {
   const lists = { block: [], boulder: [], talus: [] };
   const solid = [];
   const put = (kind, x, z, s, sy, sz, yaw, tilt, bury = 0.35) => {
+    // none in a stream, nor in the spray of a fall (streams.js puts its own stones there)
+    if (wetAt(x, z) > 0.8 - Math.min(0.3, s * 0.12)) return;
+    // nor in a cave or on its rock, nor on a landmark's ground (landmarks-plan.js)
+    if (keepClear(isle, x, z, s * 0.5)) return;
     // half buried: the base (at -0.62 of its height) set into the ground by `bury` of the stone's height
     const y = heightAt(x, z, isle) + (0.62 - bury * 1.24) * sy;
     lists[kind].push({ x, y, z, sx: s, sy, sz, yaw, tiltX: (r() - 0.5) * tilt, tiltZ: (r() - 0.5) * tilt });

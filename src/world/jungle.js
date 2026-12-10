@@ -14,10 +14,12 @@ import * as THREE from 'three/webgpu';
 import { TIER } from '../core/config.js';
 import { SPECIES, shapeList, makeShape } from './trees-species.js';
 import { plantIsland } from './trees-place.js';
+import { wetAt } from './streams-plan.js';
 import { JUNGLE } from './jungle-species.js';
 import { jungleMaterial, impostorMaterial, jungleUniforms } from './jungle-material.js';
 import { createImpostors, VIEWS, RING_UP } from './jungle-impostor.js';
 import { LAND_SHADOW } from './jungle-shadow.js';
+import { underwood } from './biome.js';
 
 const DETAIL = TIER.treeDetail ?? 1;
 const NEAR = TIER.treeNear ?? 30, MID = TIER.treeMid ?? 100;
@@ -114,12 +116,14 @@ export function createForest(islands, { home } = {}) {
 
   const total = planted.reduce((n, p) => n + p.count, 0);
   const T = new Float32Array(total * 8);
-  const TS = new Uint16Array(total), TP = new Uint8Array(total);
+  const TS = new Uint16Array(total), TP = new Uint8Array(total), TB = new Uint8Array(total);
   {
     let k = 0;
     for (const p of planted) {
       T.set(p.data, k * 8);
       for (let i = 0; i < p.count; i++) { TS[k + i] = p.shape[i]; TP[k + i] = speciesId[shapes[p.shape[i]].species]; }
+      // (an island whose woods have no undergrowth to speak of: biome.js)
+      if (!underwood(p.isle)) TB.fill(1, k, k + p.count);
       k += p.count;
     }
   }
@@ -261,17 +265,19 @@ export function createForest(islands, { home } = {}) {
       // bare trunks over soil you can see straight through. So every forest tree stands in a few bushes drawn
       // as pictures, from where the real shrubs end: from the sea the island's edge is a wall of green.
       const bushKinds = ['scaevola', 'hibiscus', 'heliotrope'].flatMap((nm) => kinds.map((K, k) => (K.name === nm ? k : -1)).filter((k) => k >= 0));
-      const OPEN = new Set(['coconut', 'casuarina', 'mangrove', 'pandanus', 'scaevola', 'heliotrope', 'hibiscus']);
+      const OPEN = new Set(['coconut', 'casuarina', 'mangrove', 'pandanus', 'scaevola', 'heliotrope', 'hibiscus', 'windtree']);
       if (bushKinds.length && UNDER_N > 0) {
         UND = new Float32Array(total * UNDER_N * 12);
         const hash = (a, b) => { const v = Math.sin(a * 127.1 + b * 311.7) * 43758.5453; return v - Math.floor(v); };
         for (let i = 0; i < total; i++) {
           const o = i * 8;
-          UOK[i] = OPEN.has(kinds[TK[i]].name) ? 0 : 1;
+          UOK[i] = OPEN.has(kinds[TK[i]].name) || TB[i] ? 0 : 1;
           for (let u = 0; u < UNDER_N; u++) {
             const k = bushKinds[Math.floor(hash(i, u + 1) * bushKinds.length) % bushKinds.length], b = kinds[k].shapes[0].bounds;
             const a = hash(i, u + 7) * TAU, r = 1.6 + 5.2 * hash(i, u + 13);
-            const h = 3.2 + 3.6 * hash(i, u + 19), sc = h / Math.max(0.5, b.y1);
+            // (none in a stream or a pool: there it has no size at all)
+            const dry = wetAt(T[o] + Math.cos(a) * r, T[o + 2] + Math.sin(a) * r) < 0.55 ? 1 : 0;
+            const h = 3.2 + 3.6 * hash(i, u + 19), sc = (h / Math.max(0.5, b.y1)) * dry;
             const y0 = Math.min(0, b.y0) - 0.1, y1 = b.y1 * 1.02 + 0.05;
             // sunk a little, so a bush on a slope still meets the ground
             UND.set([T[o] + Math.cos(a) * r, T[o + 1] - 0.12 * h, T[o + 2] + Math.sin(a) * r, a, sc * 1.25, sc, INST[o + 6], INST[o + 7],

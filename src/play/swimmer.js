@@ -6,8 +6,12 @@
 import * as THREE from 'three/webgpu';
 import { waveHeight } from '../world/waves.js';
 import { HOME } from '../world/layout.js';
-import { floorAt, WORLD_RADIUS } from '../world/archipelago.js';
+import { floorAt as islandFloorAt, WORLD_RADIUS } from '../world/archipelago.js';
+import { waterAt, rockAt } from '../world/streams-plan.js';
 import { clamp, mix } from '../core/noise.js';
+
+/** The ground underfoot: the island's, or the rock a fall comes over (world/streams.js stands it over a hollow). */
+const floorAt = (x, z) => { const g = islandFloorAt(x, z), r = rockAt(x, z); return r > g ? r : g; };
 
 const UP = new THREE.Vector3(0, 1, 0);
 const FLOAT_EYE = 0.34;
@@ -51,7 +55,8 @@ export function coralHeights(colonies) {
 
 /**
  * `obstacles(x, z, radius, out)` fills `out` with { x, z, r } circles you cannot walk through (tree trunks,
- * boulders). `platform(x, z)` is the height of any deck there (-Infinity for none). `solids(position, radius,
+ * boulders). `platform(x, z, feet)` is the height of any deck there (-Infinity for none; where decks lie one over
+ * another, the highest you could step onto from feet). `solids(position, radius,
  * velocity)` pushes a swimmer out of anything solid under water (things.js). All optional.
  */
 export function createSwimmer({ camera, element, colonies, coralTop = coralHeights(colonies), obstacles = null, platform = null, solids = null }) {
@@ -59,7 +64,7 @@ export function createSwimmer({ camera, element, colonies, coralTop = coralHeigh
   const footing = (x, z, feet) => {
     const ground = floorAt(x, z);
     if (!platform) return ground;
-    const deck = platform(x, z);
+    const deck = platform(x, z, feet);
     return deck > ground && feet > deck - 0.6 ? deck : ground;
   };
   const input = { forward: 0, strafe: 0, rise: 0, turn: 0, boost: false };
@@ -308,18 +313,23 @@ export function createSwimmer({ camera, element, colonies, coralTop = coralHeigh
       bob += moved * (input.boost ? 4.2 : 7.2);
     }
 
-    // too deep to stand: afloat again
-    if (wy - floor > WADE) {
+    // too deep to stand: afloat again (once you are down in it: off a ledge you fall first)
+    if (wy - floor > WADE && position.y - STAND < wy + 0.3) {
+      const fell = -velocity.y;
       setState('float');
       position.y = Math.max(position.y, wy + CLEAR);
-      emit('surface', { at: position, speed: 0.2 });
+      if (fell > 3) { velocity.y *= 0.28; emit('splashdown', { at: position, speed: fell }); }
+      else emit('surface', { at: position, speed: 0.2 });
     }
     return effort;
   }
 
   function step(dt, time) {
     stateAge += dt;
-    const wy = waveHeight(position.x, position.z, time);
+    // the sea's swell, or a stream or a pool up on an island (no diving in those: they are not deep enough)
+    const sea = waveHeight(position.x, position.z, time), pool = waterAt(position.x, position.z);
+    const fresh = pool !== null && pool > sea + 0.05;
+    const wy = fresh ? pool : sea;
     if (state === 'land') {
       const effort = walk(dt, wy);
       edge(dt);
@@ -338,8 +348,8 @@ export function createSwimmer({ camera, element, colonies, coralTop = coralHeigh
 
     // a flutter kick: thrust pulses as you swim
     stroke += dt * (effort > 0.05 ? (input.boost ? 9.5 : 6.2) : 1.2);
-    const thrust = (input.boost ? 6.4 : 3.3) * (1 + 0.16 * Math.sin(stroke) * effort);
-    const diving = surface && (input.rise < -0.1 || (pitch < -0.34 && input.forward > 0.2));
+    const thrust = (input.boost ? 6.4 : 3.3) * api.swimBoost * (1 + 0.16 * Math.sin(stroke) * effort);
+    const diving = surface && !fresh && (input.rise < -0.1 || (pitch < -0.34 && input.forward > 0.2));
 
     if (state === 'air') {
       velocity.y -= 5.6 * dt;
@@ -364,7 +374,13 @@ export function createSwimmer({ camera, element, colonies, coralTop = coralHeigh
       }
     }
 
+    const sx = position.x, sz = position.z;
     position.addScaledVector(velocity, dt);
+    // in a pool, the rock round it is a wall, not a shore; and nobody swims up a fall to the water over its lip
+    if (fresh && state === 'float' && (floorAt(position.x, position.z) > wy + 0.4 || (waterAt(position.x, position.z) ?? wy) > wy + 0.4)) {
+      position.x = sx; position.z = sz;
+      velocity.x = velocity.z = 0;
+    }
 
     // ---------- the surface ----------
     if (state === 'under') {
@@ -388,7 +404,7 @@ export function createSwimmer({ camera, element, colonies, coralTop = coralHeigh
       if (position.y < wy + FLOAT_EYE * 0.75 && velocity.y < 0) {
         emit('splashdown', { at: position, speed: -velocity.y });
         velocity.y *= 0.28;
-        if (input.rise < -0.1) setState('under');
+        if (input.rise < -0.1 && !fresh) setState('under');
         else setState('float');
       }
     }
@@ -399,7 +415,9 @@ export function createSwimmer({ camera, element, colonies, coralTop = coralHeigh
     }
 
     // ---------- the floor, and the shore ----------
-    const ground = floorAt(position.x, position.z);
+    // (a deck under the water is ground too: the bank of shingle before a sea cave's mouth, world/caves-plan.js)
+    const sunk = platform ? platform(position.x, position.z, wy - 0.6) : -Infinity;
+    const ground = Math.max(floorAt(position.x, position.z), sunk < wy ? sunk : -Infinity);
     if (wy - ground < SHALLOW && state !== 'air') {
       // the water has run out: stand up
       if (state === 'under') emit('surface', { at: position, speed: 0.3 });
@@ -451,6 +469,8 @@ export function createSwimmer({ camera, element, colonies, coralTop = coralHeigh
   const api = {
     /** How much faster than at rest you breathe (1 calm; fx/deep.js raises it when something is after you). */
     breathRate: 1,
+    /** A factor on how hard you swim (fins, play/survival.js). */
+    swimBoost: 1,
     input,
     buttons,
     position,

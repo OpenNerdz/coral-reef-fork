@@ -48,6 +48,9 @@ function complete(s, out) {
   out.abyss = clamp(s.abyss ?? 0); out.threat = clamp(s.threat ?? 0); out.heart = clamp(s.heart ?? 0);
   out.hurt = clamp(s.hurt ?? 0); out.black = clamp(s.black ?? 0);
   out.creatureDist = s.creatureDist ?? 1e4; out.creaturePan = s.creaturePan ?? 0;
+  // the fresh water on the islands: the stream heard loudest and the loudest fall, 0..1, how far, from which side
+  out.stream = clamp(s.stream ?? 0); out.streamDist = s.streamDist ?? 1e4; out.streamPan = s.streamPan ?? 0; out.streamWhite = clamp(s.streamWhite ?? 0);
+  out.fall = clamp(s.fall ?? 0); out.fallDist = s.fallDist ?? 1e4; out.fallPan = s.fallPan ?? 0;
   const w = (out.weather ??= {});
   for (const k of WX) { const v = s.weather?.[k]; w[k] = typeof v === 'number' && Number.isFinite(v) ? v : CALM[k]; }
   return out;
@@ -85,6 +88,19 @@ export function createSoundscape(ctx, { seed = 4, tier = 2, output = null, log =
       }
       return n;
     }, rb, { peak: 0.9, spread: 0.8 }),
+    // a stream over stones: a crowd of small bubbles, each a ring that rises in pitch as it closes
+    // (levelled by its loudest moment, as the sparse ones are)
+    babble: scatter(ctx, 4.7, 150, (d, r) => {
+      const sr = ctx.sampleRate, f0 = 320 + 2400 * r() * r(), tau = 0.003 + 0.011 * r(), rise = 3 + 9 * r(), a = 0.15 + 0.85 * r() * r();
+      const n = Math.min(d.length, Math.round(sr * tau * 5));
+      let ph = 0;
+      for (let i = 0; i < n; i++) {
+        const t = i / sr;
+        ph += (2 * Math.PI * f0 * (1 + rise * t)) / sr;
+        d[i] = Math.sin(ph) * a * Math.exp(-t / tau) * Math.min(1, i / 10);
+      }
+      return n;
+    }, rb, { peak: 0.9, spread: 0.7 }),
   };
   W.noise = B.white;
 

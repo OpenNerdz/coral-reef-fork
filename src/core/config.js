@@ -14,6 +14,9 @@ export const FLAGS = {
   show: q.get('show'),
   gpuTime: q.has('gputime'), // time every pass on the GPU itself (scripts/gputime.mjs)
   governor: q.has('governor'), // run the frame-rate governor even under a script (scripts/governor.mjs)
+  mode: q.get('mode'), // 'explore' | 'survive': straight in, past the title screen
+  // the title screen: on an ordinary visit; scripts, the recorder and ?mode= go straight in (?menu forces it)
+  menu: q.has('menu') || (q.get('hud') !== '0' && !q.has('mode') && !q.has('record') && !q.has('cam') && !navigator.webdriver),
 };
 
 /**
@@ -25,6 +28,8 @@ export const SEED = (() => {
   const asked = Number.parseInt(q.get('seed') ?? '', 10);
   if (Number.isFinite(asked)) return asked >>> 0;
   if (navigator.webdriver || q.has('record')) return 7;
+  // a survival run in progress brings its islands back, so it can be picked up from the title screen
+  try { const run = JSON.parse(localStorage.getItem('reef.run.v1') ?? 'null'); if (run?.alive && !run.won && Number.isFinite(run.seed)) return run.seed >>> 0; } catch { /* no storage */ }
   return (crypto.getRandomValues(new Uint32Array(1))[0] % 999983) + 1;
 })();
 

@@ -10,6 +10,9 @@
 //   home      a Maldivian island: palms, the hedge, a low wood with palms standing through it
 import { rng, fbm2, smooth } from '../core/noise.js';
 import { coastline, beachWidth, placeAt, biomeAt, groundAt, heightAt } from './isle-shape.js';
+import { wetAt, inWater } from './streams-plan.js';
+import { keepClear } from './landmarks-plan.js';
+import { plantRules } from './biome-plant.js';
 
 const TAU = Math.PI * 2;
 const SUN = { x: 0.44, y: 0.87, z: 0.2 }; // must agree with core/config.js SUN_DIR (normalised below)
@@ -21,8 +24,8 @@ export const SUN_RUN = [SUN.x / SUN.y, SUN.z / SUN.y];
 
 /** Which layer a species grows in: trees of one layer keep their distance, other layers crowd in under them. */
 const LAYER = {
-  giant: 0, banyan: 0, canopy: 0, breadfruit: 0, almond: 0, casuarina: 0, mangrove: 0,
-  coconut: 1, areca: 1, fanpalm: 1, hibiscus: 1, pisonia: 1, heliotrope: 1, pandanus: 1, snag: 1, bamboo: 1,
+  giant: 0, banyan: 0, canopy: 0, breadfruit: 0, almond: 0, casuarina: 0, mangrove: 0, cloudtree: 0,
+  coconut: 1, areca: 1, fanpalm: 1, hibiscus: 1, pisonia: 1, heliotrope: 1, pandanus: 1, snag: 1, bamboo: 1, windtree: 1,
   banana: 2, papaya: 2, treefern: 2, scaevola: 2,
 };
 
@@ -77,6 +80,8 @@ export function plantIsland(isle, shapes, index) {
   const items = [];
   const spacing = new Spacing(4);
   const hill = Math.max(2, isle.hill ?? 2);
+  // the island's character (biome-plant.js): null for the forest it always had
+  const R = plantRules(isle);
 
   const put = (species, x, z, { variant = null, scale = 1, sy = 1, yaw = r() * TAU, y = null, sink = 0.12, space = null, exposure = 1 } = {}) => {
     const list = index[species];
@@ -87,14 +92,37 @@ export function plantIsland(isle, shapes, index) {
     const reach = (space ?? meta.reach * 0.8) * scale;
     const trunk = Math.min(1.5, (meta.trunks[0]?.[2] ?? 0.3) * scale);
     if (!spacing.ok(x, z, reach, layer, trunk)) return false;
+    // nothing roots in a stream or a pool, nor on the bank's very edge (streams-plan.js)
+    if (wetAt(x, z) > 0.62 - Math.min(0.3, trunk * 0.25) || inWater(x, z)) return false;
+    // (a tree of many stems: none of them in it either; a banyan's roots stand metres out from its foot)
+    const stemsDry = (k) => {
+      const c = Math.cos(yaw), s = Math.sin(yaw);
+      for (const [tx, tz] of meta.trunks) if (inWater(x + (tx * c + tz * s) * k, z + (tz * c - tx * s) * k)) return false;
+      return true;
+    };
+    if (meta.trunks.length > 1 && !stemsDry(scale)) return false;
+    // nor on a cave's rock or in its mouth, nor on a landmark's ground (landmarks-plan.js)
+    if (keepClear(isle, x, z, trunk)) return false;
+    if (meta.trunks.length > 1) {
+      const c = Math.cos(yaw), s = Math.sin(yaw);
+      for (const [tx, tz, tr] of meta.trunks) if (keepClear(isle, x + (tx * c + tz * s) * scale, z + (tz * c - tx * s) * scale, (tr ?? 0.3) * scale)) return false;
+    }
     const gy = y ?? groundAt(x, z, isle).y;
     if (isle.high) {
       // a mountain: nothing roots on a rock face, and the forest thins and shrinks toward the tops
       const gx = heightAt(x + 1.6, z, isle) - gy, gz = heightAt(x, z + 1.6, isle) - gy;
       if (gx * gx + gz * gz > 1.35) return false;
       const up = gy / hill;
-      if (up > 0.45 && r() < (up - 0.45) * 1.5) return false;
-      scale *= 1 - 0.4 * Math.min(1, Math.max(0, up));
+      if (R?.keep) {
+        // (by the mountain's zones: biome-plant.js)
+        const [k, s] = R.keep(species, x, z, gy);
+        if (r() >= k) return false;
+        scale *= s;
+      } else {
+        if (up > 0.45 && r() < (up - 0.45) * 1.5) return false;
+        scale *= 1 - 0.4 * Math.min(1, Math.max(0, up));
+      }
+      if (meta.trunks.length > 1 && up > 0 && !stemsDry(scale)) return false;
     }
     spacing.add(x, z, reach, layer, trunk);
     items.push({ si, x, y: gy - sink * scale, z, yaw, sx: scale, sy: scale * sy, exposure, seed: r(), species });
@@ -115,7 +143,7 @@ export function plantIsland(isle, shapes, index) {
   const empty = sandbank && r() < 0.3;
   // a stretch of shore taken by mangroves on some islands
   const mangroveFrom = r() * TAU, mangroveSpan = kind === 'jungle' ? (r() < 0.75 ? r.range(0.5, 1.2) : 0) : kind === 'cay' ? (r() < 0.35 ? r.range(0.4, 0.8) : 0) : 0;
-  const inMangroves = (a) => {
+  const inMangroves = R ? R.mangroves : (a) => {
     const d = ((a - mangroveFrom) % TAU + TAU) % TAU;
     return d < mangroveSpan;
   };
@@ -138,17 +166,18 @@ export function plantIsland(isle, shapes, index) {
         put('scaevola', at.x, at.z, { scale: r.range(0.7, 1.1), y: at.y });
       }
     } else {
-      const palmStep = kind === 'jungle' ? [5, 11] : [3.4, 7.5];
+      const palmStep = R?.palms ?? (kind === 'jungle' ? [5, 11] : [3.4, 7.5]);
       walk(() => r.range(...palmStep), (a) => {
         if (inMangroves(a)) return;
-        if (r() < 0.15) return;
+        if (r() < (R?.palmSkip ?? 0.15)) return;
         const w = beachWidth(a, isle);
         const at = placeAt(a, w + r.range(-3.5, 2.2), isle);
         // leaning out over the sand toward the light
         put('coconut', at.x, at.z, { variant: Math.floor(r() * 3), scale: r.range(0.85, 1.15), sy: r.range(0.9, 1.12), y: at.y, yaw: -a + r.range(-0.6, 0.6), space: 2.2, sink: 0.15 });
       });
       // mangroves: in the shallows and on the lower beach
-      if (mangroveSpan > 0) {
+      if (R?.mangroveRow) walk(() => r.range(2.0, 3.0), (a) => R.mangroveRow(a, r, put));
+      else if (mangroveSpan > 0 && (!R || R.mangroves(mangroveFrom + mangroveSpan / 2))) {
         walk(() => r.range(2.2, 3.6), (a) => {
           if (!inMangroves(a)) return;
           for (let row = 0; row < 3; row++) {
@@ -160,7 +189,7 @@ export function plantIsland(isle, shapes, index) {
       }
       // the hedge at the top of the beach
       walk(() => r.range(1.8, 2.8), (a) => {
-        if (inMangroves(a) || r() < 0.18) return;
+        if (inMangroves(a) || r() < (R?.hedgeSkip ?? 0.18)) return;
         const w = beachWidth(a, isle);
         for (const row of [0, 1]) {
           if (row === 1 && r() < 0.4) continue;
@@ -171,12 +200,12 @@ export function plantIsland(isle, shapes, index) {
       walk(() => r.range(7, 14), (a) => {
         if (inMangroves(a)) return;
         const at = placeAt(a, beachWidth(a, isle) + r.range(-0.5, 4.5), isle);
-        put(r() < 0.6 ? 'heliotrope' : 'pandanus', at.x, at.z, { scale: r.range(0.85, 1.25), y: at.y });
+        put(R?.helio ? R.helio(r) : r() < 0.6 ? 'heliotrope' : 'pandanus', at.x, at.z, { scale: r.range(0.85, 1.25), y: at.y });
       });
       walk(() => r.range(8, 15), (a) => {
         const at = placeAt(a, beachWidth(a, isle) + r.range(1, 9), isle);
-        const sp = ironwood(at.x, at.z) ? 'casuarina' : pick(r, { pandanus: 1, hibiscus: 1.2, almond: 0.9 });
-        put(sp, at.x, at.z, { scale: sp === 'casuarina' ? r.range(0.75, 1.05) : r.range(0.8, 1.15), y: at.y });
+        const sp = R?.belt ? R.belt(r, ironwood(at.x, at.z)) : ironwood(at.x, at.z) ? 'casuarina' : pick(r, { pandanus: 1, hibiscus: 1.2, almond: 0.9 });
+        put(sp, at.x, at.z, { scale: sp === 'casuarina' ? r.range(0.75, 1.05) : r.range(0.8, 1.15), y: at.y, yaw: R?.yaw(sp, r) });
       });
     }
   }
@@ -206,12 +235,13 @@ export function plantIsland(isle, shapes, index) {
         const b = biomeAt(x, z, isle);
         if (b.inland < (jungle ? 22 : 12) || b.open > 0.12) return;
         if (!jungle && r() < 0.55) return;
+        if (R && r() >= R.giants) return;
         const sp = jungle ? (r() < 0.62 ? 'giant' : 'banyan') : 'banyan';
         put(sp, x, z, { scale: r.range(0.8, 1.15), y: b.y, sink: 0.3, space: sp === 'giant' ? 9 : 11 });
       });
     }
     // the canopy
-    const cell = jungle ? 6.2 : 6.8;
+    const cell = R?.canopyCell ?? (jungle ? 6.2 : 6.8);
     field(cell, (x, z) => {
       const b = biomeAt(x, z, isle);
       if (b.inland < 3 || b.open > 0.42) return;
@@ -235,6 +265,8 @@ export function plantIsland(isle, shapes, index) {
       }
       // a footpath's edge: smaller things that like the light
       if (b.open > 0.2) w = { hibiscus: 1, banana: 1.5, papaya: 0.8, bamboo: w.bamboo ?? 0, coconut: (w.coconut ?? 0) * 0.5, pandanus: 0.5 };
+      if (R) w = R.canopy(x, z, b, w, coast);
+      if (!w) return;
       const sp = pick(r, w);
       // stunted on the hilltops and toward the shore, tallest in the sheltered middle
       const grow = (0.72 + 0.38 * coast) * (1 - 0.28 * smooth(0.55, 1, e)) * r.range(0.82, 1.12);
@@ -242,7 +274,8 @@ export function plantIsland(isle, shapes, index) {
       if (sp === 'coconut') { variant = 3 + Math.floor(r() * 3); scale = r.range(0.85, 1.1); }
       if (sp === 'canopy' && !jungle) { variant = r() < 0.6 ? 3 : 1; scale *= 0.72; }
       if (sp === 'casuarina' || sp === 'fanpalm' || sp === 'areca' || sp === 'bamboo' || sp === 'pandanus') scale = r.range(0.8, 1.12);
-      const yaw = sp === 'coconut' ? -Math.atan2(z - isle.z, x - isle.x) + r.range(-2.5, 2.5) : r() * TAU;
+      if (R) scale *= R.scale(sp, r);
+      const yaw = R?.yaw(sp, r) ?? (sp === 'coconut' ? -Math.atan2(z - isle.z, x - isle.x) + r.range(-2.5, 2.5) : r() * TAU);
       put(sp, x, z, { variant, scale, y: b.y, yaw, sink: 0.2, exposure: 0.9 });
     });
     // the understorey
@@ -261,7 +294,9 @@ export function plantIsland(isle, shapes, index) {
           bamboo: fbm2(x * 0.02 + seed, z * 0.02 + 11) > 0.25 ? 1.2 : 0, snag: 0.08,
         } : { banana: 0.6 * edge + 0.1, papaya: 0.5 * edge + 0.1, sapling: 0.4, pisonia: 1.0, scaevola: 0.25, hibiscus: 0.3 };
         if (!jungle && r() < 0.5) return;
-        const sp = pick(r, w);
+        const wb = R ? R.under(x, z, b, w, edge) : w;
+        if (!wb) return;
+        const sp = pick(r, wb);
         if (sp === 'sapling') {
           // a young canopy tree, waiting for a gap
           put('canopy', x, z, { variant: 3, scale: r.range(0.3, 0.5), y: b.y, space: 2.2, exposure: 0.7 });

@@ -26,6 +26,9 @@ import { createResort } from './jetty.js';
 import { createDhoni } from './dhoni.js';
 import { rockLook, createCliffRocks } from './cliffs.js';
 import { createCliffFace } from './cliff-face.js';
+import { groundOf } from './streams.js';
+import { groundPalette, landAttribute } from './biome-ground.js';
+import { MUD, HIGH } from './biome.js';
 
 const V = (x = 0, y = 0, z = 0) => new THREE.Vector3(x, y, z);
 
@@ -109,13 +112,15 @@ function islandGround(isle, { shadow = null }) {
   g.setAttribute('position', new THREE.BufferAttribute(position, 3));
   g.setAttribute('aBeach', new THREE.BufferAttribute(info, 2));
   g.setAttribute('aOpen', new THREE.BufferAttribute(open, 2));
+  // the island's zones and its mangroves' mud (biome.js)
+  g.setAttribute('aLand', landAttribute(isle, position, info, segments, rings));
   g.setIndex(new THREE.BufferAttribute(index, 1));
   g.computeVertexNormals();
   g.computeBoundingSphere();
   // Cut into sectors like a cake, each its own mesh over the same vertices, so the renderer can leave out the
   // parts of an island that are behind you or off to the side. And each has a coarse set of triangles for when
   // the island is far off: every fourth spoke and second ring, and none of the sea bed that the water hides.
-  const material = shadow ? groundMaterial(shadow, home) : (isletGround ??= groundMaterial(null));
+  const material = shadow ? groundMaterial(shadow, home, isle) : (isletGround ??= groundMaterial(null));
   const SECTORS = isle.high ? 16 : 8, per = segments / SECTORS;
   const shallow = Math.max(0, under.findIndex((d) => d >= -3.9));
   const ringsFar = [];
@@ -124,7 +129,7 @@ function islandGround(isle, { shadow = null }) {
   const meshes = [];
   const piece = (indices) => {
     const pg = new THREE.BufferGeometry();
-    for (const name of ['position', 'normal', 'aBeach', 'aOpen']) pg.setAttribute(name, g.getAttribute(name));
+    for (const name of ['position', 'normal', 'aBeach', 'aOpen', 'aLand']) pg.setAttribute(name, g.getAttribute(name));
     pg.setIndex(new THREE.BufferAttribute(indices, 1));
     return pg;
   };
@@ -168,14 +173,21 @@ function islandGround(isle, { shadow = null }) {
 let isletGround = null;
 /** The real land shadows' box, for the ground to hand its painted shade over to them (see jungle-shadow.js). */
 // (shared with what lies on the ground: ground-material.js)
-function groundMaterial(shadow, home = false) {
+function groundMaterial(shadow, home = false, isle = null) {
   const m = new THREE.MeshStandardNodeMaterial({ roughness: 0.95 });
   const wp = positionWorld;
   const beach = attribute('aBeach', 'vec2');
+  // the streams' and pools' wet banks and stony beds (streams.js), on an island that has them
+  const water = isle ? groundOf(isle) : null;
+  const wb = water ? water.at(wp.xz) : null;
   const detail = detailTexture();
   // the swash rides the same waves as the sea surface, damped with distance from the eye just as it is
   const calm = float(1).sub(smoothstep(60, 220, length(wp.xz.sub(cameraPosition.xz))));
   const edge = wp.y.sub(waveHeightNode(wp.xz, uniforms.time).mul(calm));
+  // the island's own colours (biome.js: black sand, red earth, a palm grove's grass ...) and its zones: (mud,
+  // cloud forest, open hillside, bare top)
+  const P = groundPalette(isle);
+  const land = attribute('aLand', 'vec4');
   m.colorNode = Fn(() => {
     const grain = texture(detail, wp.xz.mul(0.35)).a;
     const fine = texture(detail, wp.xz.mul(1.3)).a;
@@ -184,12 +196,12 @@ function groundMaterial(shadow, home = false) {
     const rocky = float(0).toVar();
     // dry sand: pale coral sand, warmer in drifts, flecked with shell grit and darker grains
     const grit = texture(detail, wp.xz.mul(5.3)).a;
-    const dry = mix(color('#dccfb2'), color('#efe6d0'), smoothstep(0.3, 0.75, patch)).mul(grain.mul(0.1).add(fine.mul(0.08)).add(0.87)).toVar();
-    dry.assign(mix(dry, color('#b9a98a'), smoothstep(0.66, 0.84, grit).mul(0.42)));
-    dry.assign(mix(dry, color('#fffdf6'), smoothstep(0.2, 0.08, grit).mul(0.45)));
+    const dry = mix(P.sand[0], P.sand[1], smoothstep(0.3, 0.75, patch)).mul(grain.mul(0.1).add(fine.mul(0.08)).add(0.87)).toVar();
+    dry.assign(mix(dry, P.sand[0].mul(0.84), smoothstep(0.66, 0.84, grit).mul(0.42)));
+    dry.assign(mix(dry, color('#fffdf6'), smoothstep(0.2, 0.08, grit).mul(0.45).mul(P.shell)));
     // the wet band the swash keeps dark, with a ragged top
     const wetTop = float(0.27).add(texture(detail, wp.xz.mul(0.09)).b.sub(0.5).mul(0.24));
-    const wet = mix(color('#c3b28b'), color('#d2c3a0'), patch);
+    const wet = mix(P.wet[0], P.wet[1], patch);
     const c = mix(wet, dry, smoothstep(wetTop.sub(0.12), wetTop.add(0.03), wp.y)).toVar();
     // the high-tide wrack line: a broken band of dry weed, twigs and shell grit
     const wrackY = float(0.68).add(texture(detail, wp.xz.mul(0.04).add(0.3)).b.sub(0.5).mul(0.4));
@@ -205,8 +217,8 @@ function groundMaterial(shadow, home = false) {
     const open = openTrail.x;
     const litter = texture(detail, wp.xz.mul(0.55));
     // (dark humus: what lies on it, ground-litter.js, is lighter)
-    const soil = mix(color('#2b2419'), color('#433727'), patch);
-    const leaves = mix(mix(color('#6b5230'), color('#8a6c3a'), litter.a), color('#4f4a26'), smoothstep(0.45, 0.7, litter.b));
+    const soil = mix(P.soil[0], P.soil[1], patch);
+    const leaves = mix(mix(P.leaves[0], P.leaves[1], litter.a), P.leaves[2], smoothstep(0.45, 0.7, litter.b));
     const floor = mix(soil, leaves, smoothstep(0.42, 0.62, texture(detail, wp.xz.mul(1.9)).a.mul(0.6).add(litter.b.mul(0.55)))).toVar();
     // the mat itself, close to: two layers of leaf-sized cells drawn out along different ways, each leaf its own
     // shade, dark in the gaps where they overlap and soil shows (the loose leaves of ground-litter.js lie on it)
@@ -215,29 +227,44 @@ function groundMaterial(shadow, home = false) {
     const leafB = texture(detail, lc.mul(vec2(4.4, 2.2)).add(0.37));
     const gaps = smoothstep(0.42, 0.62, max(leafA.g, leafB.g).sub(litter.b.mul(0.25)));
     const shadeLeaf = mix(leafA.b, leafB.a, 0.5);
-    const mat = mix(color('#3f3123'), color('#6a553b'), shadeLeaf).mul(mix(float(1), float(0.5), gaps));
+    const mat = mix(P.mat[0], P.mat[1], shadeLeaf).mul(mix(float(1), float(0.5), gaps));
     const close = smoothstep(float(30 * TIER.plantRange), float(8), length(wp.xz.sub(cameraPosition.xz)));
     floor.assign(mix(floor, mat, close.mul(0.65)));
     // crumbs of darker and paler earth, so bare soil is not one flat brown
-    floor.assign(mix(floor, color('#2c2519'), smoothstep(0.62, 0.8, texture(detail, wp.xz.mul(4.1)).a).mul(0.4)));
+    floor.assign(mix(floor, P.soil[0], smoothstep(0.62, 0.8, texture(detail, wp.xz.mul(4.1)).a).mul(0.4)));
     const ragged = texture(detail, wp.xz.mul(0.16)).b.sub(0.5);
-    const moss = smoothstep(4, 11, wp.y.add(ragged.mul(6))).mul(smoothstep(0.42, 0.6, texture(detail, wp.xz.mul(0.07).add(0.4)).b));
+    // a grassy island is grass between its trees, and bare earth where the grass gives out (biome.js)
+    const sward = smoothstep(0.3, 0.55, texture(detail, wp.xz.mul(0.045).add(0.61)).b.add(ragged.mul(0.4))).mul(P.grassy);
+    floor.assign(mix(floor, mix(P.grass[0], P.grass[1], grain), sward.mul(0.9)));
+    const bareEarth = smoothstep(0.56, 0.72, texture(detail, wp.xz.mul(0.07).add(0.17)).b.add(fine.mul(0.15))).mul(P.earthy);
+    floor.assign(mix(floor, mix(P.earth[0], P.earth[1], fine), bareEarth));
+    const moss = smoothstep(4, 11, wp.y.add(ragged.mul(6))).mul(smoothstep(0.42, 0.6, texture(detail, wp.xz.mul(0.07).add(0.4)).b)).mul(float(1).sub(P.grassy));
     floor.assign(mix(floor, mix(color('#3f5a24'), color('#587630'), fine), moss.mul(0.7)));
     // glades and the verges of paths are grass; the middle of a path is trodden earth and sand
     // (in patches where the light gets in: elsewhere along a path through the wood the litter carries on)
     const grassy = smoothstep(0.25, 0.7, open.add(ragged.mul(0.5))).mul(mix(smoothstep(0.38, 0.62, texture(detail, wp.xz.mul(0.09).add(0.73)).b), float(1), smoothstep(0.6, 0.9, open)));
-    floor.assign(mix(floor, mix(color('#3f5a20'), color('#5f7a2e'), grain), grassy.mul(0.85)));
+    floor.assign(mix(floor, mix(P.grass[0], P.grass[1], grain), grassy.mul(0.85)));
     const trod = smoothstep(0.78, 0.97, openTrail.y.add(ragged.mul(0.16))).mul(smoothstep(0.2, 0.45, texture(detail, wp.xz.mul(0.33)).a.add(0.2)));
     // (packed earth, not sand: the leaves are only worn off it)
-    floor.assign(mix(floor, mix(color('#4d3d2b'), color('#6b5840'), fine), trod.mul(0.65)));
+    floor.assign(mix(floor, mix(P.earth[0], P.earth[1], fine), trod.mul(0.65)));
     // Far off, the undergrowth is not drawn plant by plant (undergrowth.js plants round the eye): the floor
     // takes its colour, so a distant forest shows a green understory between its trunks, not bare soil.
     const farFloor = smoothstep(float(50 * TIER.plantRange), float(95 * TIER.plantRange), length(wp.xz.sub(cameraPosition.xz)));
-    floor.assign(mix(floor, mix(color('#1f3a14'), color('#35561f'), litter.a), farFloor.mul(0.9).mul(float(1).sub(trod.mul(0.8)))));
-    // high ground is open: wind-cropped grass and fern, not leaf litter
-    floor.assign(mix(floor, mix(color('#4f6b28'), color('#7d8f3c'), grain), smoothstep(28, 70, wp.y.add(ragged.mul(30))).mul(0.85)));
+    floor.assign(mix(floor, mix(P.far[0], P.far[1], litter.a), farFloor.mul(0.9).mul(float(1).sub(trod.mul(0.8)))));
+    // the cloud forest's floor: moss over everything
+    floor.assign(mix(floor, mix(color(HIGH.moss[0]), color(HIGH.moss[1]), fine), land.y.mul(0.75)));
+    // high ground is open: wind-cropped grass and fern, not leaf litter (on a mountain, its open zone: biome.js)
+    const upland = mix(smoothstep(28, 70, wp.y.add(ragged.mul(30))), land.z, P.high);
+    floor.assign(mix(floor, mix(P.open[0], P.open[1], grain), upland.mul(0.85)));
+    // and the bare top: stone and gravel, or the volcano's cinders with red scoria in drifts
+    // (lower down, the volcano's young lava: black, its crust cracked into plates)
+    const cinder = mix(mix(P.bare[0], P.bare[1], patch), color(HIGH.scoria), smoothstep(0.6, 0.78, texture(detail, wp.xz.mul(0.021).add(0.5)).b).mul(float(1).sub(P.rock)).mul(smoothstep(60, 110, wp.y))).toVar();
+    cinder.mulAssign(mix(float(1), float(0.4), smoothstep(0.14, 0.02, texture(detail, wp.xz.mul(0.13).add(0.2)).r).mul(float(1).sub(P.rock).mul(1.6))));
+    floor.assign(mix(floor, cinder, land.w.mul(smoothstep(0.1, 0.4, land.w.add(ragged)))));
     floor.mulAssign(fine.mul(0.3).add(0.82));
     c.assign(mix(c, floor, smoothstep(-0.8, 1.4, toVeg.add(texture(detail, wp.xz.mul(0.21)).b.sub(0.5).mul(2.6)))));
+    // where the mangroves stand the shore is mud, dark where the tide keeps it wet
+    c.assign(mix(c, mix(color(MUD.wet), mix(color(MUD.dry[0]), color(MUD.dry[1]), patch), smoothstep(0.15, 0.9, wp.y)).mul(grain.mul(0.15).add(0.9)), land.x));
     // Rock wherever the ground is too steep to hold soil: sea cliffs, crags and the risers between benches
     // (cliffs.js: bedded, jointed, stained, green on its ledges). Under a sea cliff the narrow shore is a
     // wave-cut platform of the same rock, with sand lying in its hollows.
@@ -245,7 +272,11 @@ function groundMaterial(shadow, home = false) {
     const steep = float(1).sub(n0.y);
     const platform = smoothstep(6.5, 4.2, w).mul(smoothstep(-9, -3, s)).mul(smoothstep(w.add(0.5), w.sub(0.5), s)).mul(smoothstep(0.38, 0.55, patch));
     rocky.assign(max(smoothstep(0.27, 0.4, steep.add(patch.sub(0.5).mul(0.1))).mul(smoothstep(0.3, 1.2, wp.y)), platform.mul(0.9)));
-    c.assign(mix(c, rockLook(wp, n0), rocky));
+    // (a volcano's rock is darker, above the sea cliffs: their faces, cliff-face.js, keep the grey they have)
+    // (and warmer: basalt, not limestone)
+    const basalt = mix(vec3(1), vec3(1.08, 0.95, 0.86), float(1).sub(P.rock).mul(2)).mul(P.rock);
+    c.assign(mix(c, rockLook(wp, n0).mul(mix(vec3(1), basalt, smoothstep(14, 34, wp.y))), rocky));
+    if (wb) c.assign(water.shade(c, wp, wb, smoothstep(-0.5, 1.5, toVeg)));
     // Shade: what the trees cast on the sand (painted once, see shadowMap), and under the canopy a general
     // gloom broken by flecks of sun that drift as the leaves move.
     const fleck = smoothstep(0.56, 0.72, texture(detail, wp.xz.mul(0.19).add(vec2(uniforms.time.mul(0.003), uniforms.time.mul(-0.002)))).b);
@@ -257,7 +288,7 @@ function groundMaterial(shadow, home = false) {
     // (the painted shade is a plan of the canopy: it says nothing true about a cliff face, so rock keeps none of it)
     c.assign(c.mul(mix(vec3(1), vec3(0.4, 0.45, 0.55), max(cast.mul(float(1).sub(rocky)).mul(float(1).sub(real)), gloom.mul(float(1).sub(real.mul(0.8)))))));
     // under water it settles to the colour of the reef flat's sand
-    c.assign(mix(c, color('#d8cfb2'), smoothstep(-0.12, -0.9, wp.y)));
+    c.assign(mix(c, mix(P.flat, color(MUD.flat), land.x), smoothstep(-0.12, -0.9, wp.y)));
     // out on the reef flat: weed beds and low coral heads as dark mottled patches, rubble between them
     const bed = smoothstep(0.52, 0.66, texture(detail, wp.xz.mul(0.031).add(0.27)).b.add(texture(detail, wp.xz.mul(0.11)).b.mul(0.35)).sub(0.12));
     const heads = smoothstep(0.5, 0.75, texture(detail, wp.xz.mul(0.6)).g);
@@ -273,7 +304,8 @@ function groundMaterial(shadow, home = false) {
   })();
   // (above the water only: the sea has its own night)
   m.emissiveNode = nightEye(m.colorNode).mul(smoothstep(-0.3, 0.1, positionWorld.y));
-  m.roughnessNode = mix(mix(float(0.4), float(0.96), smoothstep(0.08, 0.32, edge)), float(0.32), W.wet.mul(0.75));
+  // (wet sand, the stream banks, rain, the mangroves' mud; and a volcano's glassy lava crust: P.rock under 1)
+  m.roughnessNode = mix(mix(float(0.4), float(0.96), smoothstep(0.08, 0.32, edge)), float(0.32), max(max(wb ? max(W.wet.mul(0.75), wb.x.mul(0.6)) : W.wet.mul(0.75), land.x.mul(0.55)), land.w.mul(float(1).sub(P.rock)).mul(0.6)));
   // Relief the light can catch: wind ripples in patches on the dry sand, lumps and crumbs in the earth under
   // the trees, knobs and cracks on rock. None of it is geometry; it costs a few texture reads.
   m.normalNode = Fn(() => {
@@ -288,10 +320,11 @@ function groundMaterial(shadow, home = false) {
     // ripples a hand's width apart, wandering, only where the wind has had the sand to itself
     const wander = texture(detail, wp.xz.mul(0.11)).b.mul(11);
     const phase = wp.x.mul(0.55).add(wp.z.mul(0.83)).mul(46).add(wander);
-    const rippled = smoothstep(0.4, 0.62, texture(detail, wp.xz.mul(0.037).add(0.4)).b).mul(dryness).mul(float(1).sub(inland));
+    const rippled = smoothstep(0.4, 0.62, texture(detail, wp.xz.mul(0.037).add(0.4)).b).mul(dryness).mul(float(1).sub(inland)).mul(float(1).sub(land.x));
     const ripple = cos(phase).mul(0.3).mul(rippled);
     const a = texture(slopes, wp.xz.mul(0.9)).rg.mul(2).sub(1), b = texture(slopes, wp.xz.mul(4.7)).rg.mul(2).sub(1);
-    const lumps = mix(float(0.16), float(0.34), inland).mul(float(1).sub(steep));
+    // (rougher on bare ground: clinker and cinders)
+    const lumps = mix(float(0.16), float(0.34), inland).add(attribute('aLand', 'vec4').w.mul(0.22)).mul(float(1).sub(steep));
     const tilt = a.mul(lumps).add(b.mul(lumps.mul(0.7))).add(vec2(ripple.mul(0.55), ripple.mul(0.83)));
     const soft = normalize(n0.sub(vec3(tilt.x, 0, tilt.y)));
     const hard = rockLook(wp, n0, { normal: true });

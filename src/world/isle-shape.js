@@ -4,6 +4,7 @@
 import { fbm2, smooth } from '../core/noise.js';
 import { seabed, coastline, charted, HOME } from './layout.js';
 import { oceanFloor, OCEAN_TOP } from './bathymetry.js';
+import { carveGround } from './carve.js';
 
 /** The floor round an island, were the island not there: the home reef's out to where it has become the open floor. */
 const openFloor = (x, z) => (Math.hypot(x - HOME.x, z - HOME.z) < 215 ? seabed(x, z) : oceanFloor(x, z));
@@ -172,7 +173,11 @@ function spokeHeight(a, d, isle, floor, edge, w, H, f) {
   // beach cusps: a soft scallop every nine metres or so along the shore
   const cusp = Math.sin(a * edge / 9.2 + (isle.seed ?? 0)) * 0.07 * Math.sin(Math.PI * x);
   let y = H * (1 - Math.pow(1 - x, 1.75)) + cusp;
-  if (s > w) y = H + interior(isle.x + Math.cos(a) * d, isle.z + Math.sin(a) * d, s - w, isle);
+  if (s > w) {
+    const px = isle.x + Math.cos(a) * d, pz = isle.z + Math.sin(a) * d;
+    // the island's own shape, then whatever has been cut into it or built on it (carve.js: streams, caves, pads)
+    y = carveGround(px, pz, H + interior(px, pz, s - w, isle), isle);
+  }
   return y;
 }
 

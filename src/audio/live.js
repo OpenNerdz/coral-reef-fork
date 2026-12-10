@@ -17,13 +17,15 @@
 //   kind (the island's), ground ('sand' | 'leaves' | 'rock' | 'wood'), boat (aboard 0/1), boatSpeed,
 //   boatLoad (0..1), boatDist, boatPan, boatRunning, weather { rain, cloud, storm, wet, sea, wind, windLocal,
 //   gust, gustiness, windPan }, abyss (0..1 into the dark), threat, heart, hurt, black (0..1: the creature, life/
-//   abyss.js), creatureDist, creaturePan.
+//   abyss.js), creatureDist, creaturePan, stream / fall (0..1: the stream heard loudest, the loudest fall, from
+//   world/streams-plan.js soundsNear), streamDist, streamPan, streamWhite, fallDist, fallPan.
 import { createSoundscape } from './soundscape.js';
 import { waveHeight } from '../world/waves.js';
 import { clamp, smooth } from '../core/noise.js';
 import { landAt, floorAt, islandAt, ISLANDS } from '../world/archipelago.js';
 import { biomeAt, coastline } from '../world/isle-shape.js';
 import { HOME } from '../world/layout.js';
+import { soundsNear } from '../world/streams-plan.js';
 import { SEED } from '../core/config.js';
 
 const KEY = 'coral-reef:';
@@ -123,7 +125,13 @@ export function createLiveAudio({ swimmer, camera, fishes = null, weather = null
       scene.woods = 0; scene.open = 0; scene.altitude = 0; scene.mountain = 0; scene.wetSand = false;
       scene.ground = 'sand';
     }
+    // the streams and falls in earshot (world/streams-plan.js)
+    soundsNear(p.x, p.z, water);
+    scene.stream = water.stream; scene.streamDist = water.streamDist; scene.streamWhite = water.streamWhite;
+    scene.streamPan = panTo(water.streamX, water.streamZ);
+    scene.fall = water.fall; scene.fallDist = water.fallDist; scene.fallPan = panTo(water.fallX, water.fallZ);
   }
+  const water = {};
 
   function sense(dt, time, now = false) {
     const p = camera.position;
