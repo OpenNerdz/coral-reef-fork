@@ -1,5 +1,6 @@
 // One place for the numbers every system has to agree on: the sun, the water and the page's URL flags.
 import * as THREE from 'three/webgpu';
+import { pick } from './governor.js';
 
 const q = new URLSearchParams(location.search);
 
@@ -12,6 +13,7 @@ export const FLAGS = {
   scale: q.get('scale'), // a fixed resolution scale (0.5 .. 1): switches the frame-rate governor off
   show: q.get('show'),
   gpuTime: q.has('gputime'), // time every pass on the GPU itself (scripts/gputime.mjs)
+  governor: q.has('governor'), // run the frame-rate governor even under a script (scripts/governor.mjs)
 };
 
 /**
@@ -85,10 +87,12 @@ Object.assign(QUALITY.mid, { audio: 1 });
 export function pickQuality() {
   if (FLAGS.quality in QUALITY) return FLAGS.quality;
   const cores = navigator.hardwareConcurrency || 4, memory = navigator.deviceMemory || 4;
-  if (IS_TOUCH) return cores >= 8 && memory >= 8 ? 'mid' : 'low';
   // scripts that measure get one fixed level, whatever machine they run on
-  if (navigator.webdriver) return 'high';
-  return cores >= 12 && memory >= 8 && (window.devicePixelRatio || 1) <= 2 ? 'ultra' : 'high';
+  const phone = cores >= 8 && memory >= 8 ? 'mid' : 'low';
+  if (navigator.webdriver) return IS_TOUCH ? phone : 'high';
+  // a guess from the hardware the first time; after that, from how the last visit actually ran (governor.js)
+  const guess = IS_TOUCH ? phone : cores >= 12 && memory >= 8 && (window.devicePixelRatio || 1) <= 2 ? 'ultra' : 'high';
+  return pick(guess, { touch: IS_TOUCH });
 }
 
 /** The level this visit runs at. */

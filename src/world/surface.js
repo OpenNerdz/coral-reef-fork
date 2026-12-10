@@ -418,7 +418,7 @@ export function createSurface({ quality = {} } = {}) {
   // Well inland no water is near enough to see into (what shows through fades out by 90 m), so the copy of the
   // frame the refraction reads would be made for nothing: there the sea is drawn the way the lowest level draws it.
   const dry = level >= 1 ? make(true, false) : full;
-  let inland = false;
+  let inland = false, seeInto = true;
 
   const mesh = new THREE.Mesh(polarGrid(), full);
   mesh.name = 'surface';
@@ -431,6 +431,10 @@ export function createSurface({ quality = {} } = {}) {
     reefMap,
     wakes,
     materials: [full, deep, dry],
+    /** Whether the sea seen from above refracts what is under it (which costs a copy of the frame) at all. */
+    canRefract: dry !== full,
+    /** The frame-rate governor's switch (core/governor.js): off, the sea is blended over the frame as on a phone. */
+    setRefract(on) { seeInto = on; },
     /** Hands over what leaves wakes and ripples (main.js, once both exist). */
     track(who) {
       swimmer = who.swimmer ?? swimmer;
@@ -453,7 +457,7 @@ export function createSurface({ quality = {} } = {}) {
         const s = isle ? groundAt(camera.position.x, camera.position.z, isle).s : -1e3;
         inland = s > (inland ? 100 : 112);
       }
-      mesh.material = camera.position.y < -0.9 - W.sea.value * 0.8 ? deep : inland ? dry : full;
+      mesh.material = camera.position.y < -0.9 - W.sea.value * 0.8 ? deep : inland || !seeInto ? dry : full;
       // so far down that the window has gone into the water's own colour, the background draws the same thing
       mesh.visible = camera.position.y > -170;
       const w = W.wind.value, sp = Math.max(0.1, W.windSpeed.value);

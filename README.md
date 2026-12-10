@@ -312,9 +312,19 @@ to 329 fps above water. Where it came from:
 `node scripts/gputime.mjs` shows what the GPU itself spends on each pass, from timestamp queries. It is
 the only one of these numbers that neither the display nor the browser gets in the way of.
 
-There are two quality levels. Touch devices get the lower one: smaller shadows, fewer particles and
-fish, a thinner reef and fewer pixels. High-DPI screens are trimmed toward 2560×1440 worth of pixels
-(1280×720 on the lower level, so a phone held sideways draws at about 1.7x), never below 1x scale.
+There are four quality levels (`?q=low|mid|high|ultra`). A level fixes what cannot change once the
+world is built: shadow and texture sizes, how many fish, how far plants are drawn. High-DPI screens are
+trimmed toward 2560×1440 worth of pixels (1280×720 on the lowest level), never below 1x scale.
+
+Inside a level the frame rate is held by a governor (`src/core/governor.js`) that measures the work
+rather than waiting for frames to be late: every frame it asks the GPU when it has finished what it was
+just given, which is the frame's whole cost and is known under vsync too. From that load it goes
+straight to the resolution that should fit, then switches off, in order, the shadow map's refresh rate,
+refraction through the surface and the sun's shadows on land, each only once resolution has fallen to
+that step's floor. It measures what each step saved, so a step comes back only when there is room for
+exactly that. A machine that cannot make 60 at all is held to a steady 30. How the visit went is
+remembered, and the next one starts a level lower if it struggled or a level higher if it never came
+near its limit; the first visit goes by cores and memory.
 
 ## What is not good enough yet
 
@@ -364,6 +374,7 @@ renderer. They were written for Windows. Install their browser once with
 | `node scripts/deep.mjs` | The sea floor without seams, the wrecks and features, a dive to the trench floor, nothing swum through, build and frame cost |
 | `node scripts/abyss.mjs` | Brightness and colour at each depth, the torch, every phase of the creature, an attack that ends safe at the surface |
 | `node scripts/land.mjs` | The jetty and boat, cliff rocks seated on the ground, litter that does not float, day, dusk and night |
+| `node scripts/governor.mjs` | The frame-rate governor on made-up slow and fast machines (it settles, does not hunt, gives back), then on the real page |
 | `node scripts/hidden.mjs` | Hides each mesh in turn and counts the pixels that change: what is drawn without being seen |
 | `node scripts/react.mjs` | Plays fixed scenes and measures whether the fish reacted; `--shots` saves stills |
 | `node scripts/weather.mjs` | Every weather preset; three simulated hours checked for range and smoothness, storms that come and clear, thunder after lightning, wind that moves the plants, the GPU sea against the CPU one, no rain under water and no cost when fair; stills of each preset in `.world-check/weather` (`pnpm test`) |

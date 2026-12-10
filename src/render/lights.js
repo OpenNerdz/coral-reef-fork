@@ -43,6 +43,8 @@ export function createLights(scene, { shadowSize = 2048 } = {}) {
   return {
     sun,
     fill,
+    /** The shadow map is redrawn every this many frames while its box stands still (and at once when it moves). */
+    shadowEvery: 2,
     update(camera) {
       // ease between the underwater and open-air light so surfacing never pops
       const air = THREE.MathUtils.smoothstep(camera.position.y, -0.5, 0.35);
@@ -83,7 +85,7 @@ export function createLights(scene, { shadowSize = 2048 } = {}) {
       sun.target.updateMatrixWorld();
       // behind thick cloud the sun casts nothing worth redrawing a shadow map for, and nor does it this deep
       // (depth-light.js: past 60 m what light there is comes from all round)
-      if (WS.sunVis > 0.06 && camera.position.y > -60 && (++frame % 2 === 0 || !lastTarget.equals(sun.target.position))) sun.shadow.needsUpdate = true;
+      if (WS.sunVis > 0.06 && camera.position.y > -60 && (++frame % this.shadowEvery === 0 || !lastTarget.equals(sun.target.position))) sun.shadow.needsUpdate = true;
       lastTarget.copy(sun.target.position);
       fill.color.copy(underSky).lerp(airSky, air);
       fill.groundColor.copy(underGround).lerp(airGround, air);

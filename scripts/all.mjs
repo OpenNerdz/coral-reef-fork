@@ -9,7 +9,7 @@ import path from 'node:path';
 import fs from 'node:fs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
-const ALL = ['react', 'walk', 'touch', 'weather', 'outer', 'audio', 'deep', 'abyss', 'land'].filter((s) => fs.existsSync(path.join(here, `${s}.mjs`)));
+const ALL = ['react', 'walk', 'touch', 'weather', 'outer', 'audio', 'deep', 'abyss', 'land', 'governor'].filter((s) => fs.existsSync(path.join(here, `${s}.mjs`)));
 const argv = process.argv.slice(2);
 const jobsAt = argv.indexOf('--jobs');
 const pass = argv.filter((a, i) => a.startsWith('--') && a !== '--serial' && a !== '--jobs' && i !== jobsAt + 1);

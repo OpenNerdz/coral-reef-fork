@@ -1,6 +1,7 @@
 import * as THREE from 'three/webgpu';
 import { FLAGS, QUALITY, pickQuality } from './core/config.js';
 import { createRenderer, pixelRatioFor } from './core/renderer.js';
+import { createGovernor } from './core/governor.js';
 import { installWorldTaste } from './core/world-taste-hook.js';
 import { uniforms, waterFogNode, setCausticTexture } from './render/optics.js';
 import { createCaustics } from './render/caustics.js';
@@ -166,37 +167,21 @@ async function main() {
   // The frame-rate governor. The quality level fixed what the world is made of; this holds the frame rate by
   // trading resolution, a little at a time, and gives it back when there is room. A device that still cannot
   // keep up at its lowest resolution is held to a steady 30 frames a second, which is also the cooler choice.
-  const fixedScale = Number.parseFloat(FLAGS.scale);
-  const governor = {
-    scale: Number.isFinite(fixedScale) ? THREE.MathUtils.clamp(fixedScale, 0.5, 1) : 1,
-    cap: quality.fps, // frames a second, 0 = as the screen does
-    on: !Number.isFinite(fixedScale) && !navigator.webdriver && !FLAGS.record && !FLAGS.gpuTime,
-    refresh: 0, // the screen's own frame time in ms, learnt from the fastest frames seen
-    mean: 0, slow: 0, calm: 0, ceiling: 1, ceilingFor: 0, sinceChange: 0,
-    /** Called once a frame drawn, with the time since the one before in ms. */
-    frame(ms) {
-      if (!this.on || ms > 250) return; // a hidden tab, a hitch while something loads: not the device's pace
-      this.refresh = this.refresh ? Math.min(this.refresh * 1.0005, Math.max(4, ms)) : ms;
-      this.mean += (ms - this.mean) * (this.mean ? 0.06 : 1);
-      this.sinceChange += ms;
-      this.ceilingFor -= ms;
-      if (this.sinceChange < 1500) return; // let a change of resolution settle before judging it
-      const target = Math.max(this.refresh, this.cap ? 1000 / this.cap : 0);
-      if (this.mean > target * 1.2) { this.slow += ms; this.calm = 0; } else if (this.mean < target * 1.07) { this.calm += ms; this.slow = 0; }
-      if (this.slow > 1200) {
-        if (this.scale > quality.minScale + 0.01) {
-          // it was tried and it was too much: do not come back up here for a while
-          this.ceiling = this.scale * 0.95; this.ceilingFor = 60000;
-          this.set(Math.max(quality.minScale, this.scale * 0.88));
-        } else if (this.cap !== 30 && this.mean > 1000 / 50) { this.cap = 30; this.slow = 0; this.sinceChange = 0; }
-        else this.slow = 0;
-      } else if (this.calm > 9000 && this.scale < 1) {
-        const limit = this.ceilingFor > 0 ? this.ceiling : 1;
-        if (this.scale < limit - 0.01) this.set(Math.min(limit, this.scale / 0.93)); else this.calm = 0;
-      }
-    },
-    set(scale) { this.scale = scale; this.slow = this.calm = this.sinceChange = 0; this.mean = 0; resize(); },
-  };
+  // What it may switch while the world runs, least missed first; `floor` is how far resolution falls before each.
+  const rungs = [{ name: 'shadow rate', floor: 0.86, set: (on) => { lights.shadowEvery = on ? 2 : 4; } }];
+  if (surface.canRefract) rungs.push({ name: 'refraction', floor: 0.78, set: (on) => surface.setRefract(on) });
+  if (quality.landShadow > 0) rungs.push({ name: 'land shadows', floor: 0.7, set: (on) => island.landShadow(on) });
+  const queue = renderer.backend.device?.queue;
+  const governor = createGovernor({
+    quality, rungs, tier: qualityName,
+    resize: () => resize(),
+    whenDone: queue?.onSubmittedWorkDone ? (cb) => queue.onSubmittedWorkDone().then(cb, () => {}) : null,
+    on: (!navigator.webdriver || FLAGS.governor) && !FLAGS.record && !FLAGS.gpuTime,
+    fixedScale: Number.parseFloat(FLAGS.scale),
+  });
+  // how the visit went decides the level the next one starts at
+  addEventListener('pagehide', () => governor.learn());
+  document.addEventListener('visibilitychange', () => { if (document.hidden) governor.learn(); });
 
   let baseFov = 62;
   const resize = () => {
@@ -260,7 +245,10 @@ async function main() {
     governor.frame(now - last);
     const dt = Math.min(0.05, Math.max(0, (now - last) / 1000)) * world.timeScale;
     last = now;
-    if (!world.frozen) tick(dt);
+    if (world.frozen) return;
+    const t0 = performance.now();
+    tick(dt);
+    governor.submitted(t0);
   });
 
   let framesShown = 0;
