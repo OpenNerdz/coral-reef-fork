@@ -183,6 +183,7 @@ async function main() {
   // Hooks for the recorder and the test scripts.
   window.__reef = {
     renderer, scene, camera, world, post, swimmer, turtle, fishes, schools, particles, anemones,
+    reef, lights, caustics, surface, island, systems, senses, audio, quality: qualityName,
     freeze() { world.frozen = true; },
     advance(dt) { tick(dt); },
     setView(position, target) {
