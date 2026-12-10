@@ -127,6 +127,8 @@ async function main() {
     camera.updateProjectionMatrix();
   };
   addEventListener('resize', resize);
+  // some phones report the old size on the turn itself; measure again once it has settled
+  screen.orientation?.addEventListener?.('change', () => setTimeout(resize, 250));
   resize();
 
   swimmer.setPose(CAMERAS.hero.position, CAMERAS.hero.target);
